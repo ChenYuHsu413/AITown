@@ -3,13 +3,18 @@
     python scripts/server_ctl.py start
     python scripts/server_ctl.py stop
 
-start: make sure the aitown-pg container is up and accepting connections, refuse to
-       open a second server if one already answers on the port, launch uvicorn
-       detached (closing the console does not kill it), log to a fixed file outside
-       the repo, and wait for /healthz before printing where the world resumed.
+start: make sure the database is reachable, refuse to open a second server if one
+       already answers on the port, launch uvicorn detached (closing the console
+       does not kill it), log to a fixed file outside the repo, and wait for
+       /healthz before printing where the world resumed.
 stop:  the standard shutdown -- pause (freeze the clock), wait until no background
        work is in flight and the snapshot is drained, confirm the snapshot on disk
        matches the frozen clock, then stop the process that owns the port.
+
+Which database is AI_TOWN_DB_URL's business (the real environment first, then .env):
+the local aitown-pg container (loopback, port 5433) is started through Docker as
+always; any other database is only checked for a connection, and Docker is not
+needed at all. Database questions go to scripts/db_check.py in a subprocess.
 
 Standard library only. Prints no secrets: the server reads its own .env.
 """
@@ -57,12 +62,23 @@ def _run(cmd: list[str]) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
 
 
-def _psql(sql: str) -> str:
-    r = _run(["docker", "exec", CONTAINER, "psql", "-U", "aitown", "-d", "aitown", "-At", "-c", sql])
-    return r.stdout.strip()
+def _db(cmd: str) -> subprocess.CompletedProcess:
+    return _run([sys.executable, os.path.join(ROOT, "scripts", "db_check.py"), cmd])
 
 
 def ensure_db() -> bool:
+    kind, _, where = _db("kind").stdout.strip().partition(" ")
+    if kind == "remote":
+        r = _db("ping")
+        if r.returncode != 0:
+            print(f"cannot reach the database {where}: {r.stdout.strip() or r.stderr.strip()[-300:]}")
+            return False
+        print(f"database: {where}")
+        return True
+    return _ensure_container()
+
+
+def _ensure_container() -> bool:
     if _run(["docker", "version", "--format", "{{.Server.Version}}"]).returncode != 0:
         print("Docker is not running -- start Docker Desktop first.")
         return False
@@ -145,7 +161,12 @@ def stop() -> int:
     minute = st.get("minute")
     if minute is not None:
         # the running world's snapshot is the one written last
-        on_disk = _psql("select minute from world_snapshots order by created_at desc limit 1")
+        r = _db("snapshot")
+        if r.returncode != 0:
+            print(f"could not read the snapshot from the database ({r.stdout.strip() or 'db_check failed'}) "
+                  "-- server left running, paused. Run stop again.")
+            return 1
+        on_disk = r.stdout.strip()
         if on_disk != str(minute):
             print(f"snapshot on disk is minute {on_disk or 'none'}, clock is {minute} "
                   "-- server left running, paused. Run stop again.")
