@@ -8,8 +8,24 @@ python-dotenv call. Semantics that matter:
   * **idempotent** -- safe to call from the factory, the server and the script;
     only the first call touches disk.
 
-Recognized keys (all optional): AI_TOWN_LIVE, GROQ_API_KEY, GEMINI_API_KEY,
-OPENAI_API_KEY, AI_TOWN_LANG, AI_TOWN_BUDGET_USD, AI_TOWN_DB_URL.
+Any key in the file is loaded; nothing here is a whitelist. The ones the code reads
+(all optional; the README's environment table has purposes and defaults):
+
+  models       AI_TOWN_LIVE, ANTHROPIC_API_KEY, GROQ_API_KEY, GEMINI_API_KEY,
+               OPENAI_API_KEY, OPENROUTER_API_KEY, OPENROUTER_MODEL,
+               OPENROUTER_MODEL_ZH, AI_TOWN_PAID, AI_TOWN_ZH_SECOND_MODEL,
+               AI_TOWN_LANG, AI_TOWN_BUDGET_USD
+  database     AI_TOWN_DB_URL, AI_TOWN_RESUME; AI_TOWN_NEON_URL and
+               AI_TOWN_BACKUP_DIR (scripts/migrate_db.py only)
+  server       AI_TOWN_PORT, AI_TOWN_START_PAUSED, AI_TOWN_DAY_SPEED,
+               AI_TOWN_NIGHT_SPEED, AI_TOWN_UNATTENDED, AI_TOWN_UNATTENDED_SPEED,
+               AI_TOWN_GATE_DIAG, AI_TOWN_MEETUPS, AI_TOWN_DIALOGUE_CAP
+  timeouts     AI_TOWN_SYNC_CALL_TIMEOUT, AI_TOWN_DIALOGUE_PROVIDER_TIMEOUT,
+               AI_TOWN_DIALOGUE_TIMEOUT, AI_TOWN_DIALOGUE_CONCURRENCY,
+               AI_TOWN_DIALOGUE_RETRY_ROUNDS / _WAIT, AI_TOWN_REFLECT_RETRY_ROUNDS / _WAIT
+  tempo        AI_TOWN_PACE_* (backend/app/pacing.py)
+  legacy       AI_TOWN_TRANSLATE_MODEL, AI_TOWN_TRANSLATE_RETRY_MAX / _WAIT
+               (still read; the translation pipeline is retired)
 """
 
 from __future__ import annotations

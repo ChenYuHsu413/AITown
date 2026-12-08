@@ -62,7 +62,7 @@ the README's environment-variable table.
 | `AI_TOWN_LIVE` | `1` = use real LLM providers instead of mock | leave unset |
 | `OPENAI_API_KEY` | OpenAI models (used when `AI_TOWN_LIVE=1`) | leave unset |
 | `GEMINI_API_KEY` | Gemini models (used when `AI_TOWN_LIVE=1`) | leave unset |
-| `AI_TOWN_DB_URL` | PostgreSQL+pgvector persistence; unset = in-memory | leave unset |
+| `AI_TOWN_DB_URL` | PostgreSQL+pgvector persistence; unset = in-memory. Takes `postgresql+asyncpg://…` or the provider's raw `postgresql://…?sslmode=require…` string as-is | leave unset |
 | `AI_TOWN_RESUME` | `0` = ignore the last snapshot and start fresh at Day 1 (only relevant with a DB; default resumes) | leave unset |
 | `ANTHROPIC_API_KEY` | Claude heads every chain when set: Haiku (`claude-haiku-5-5`) for cheap/normal tasks, Sonnet (`claude-sonnet-5-5`) for smart ones; every other provider stays behind it as fallback | leave unset |
 | `AI_TOWN_BUDGET_USD` | Hard spend cap; once reached every call falls to the free mock (default `10`; `<=0` = no cap) | leave unset |
@@ -167,10 +167,14 @@ and pgvector memory retrieval:
      if your provider doesn't ship the extension — locally that's
      `pgvector/pgvector:pg16`, see `docker-compose.yml`).
    - **Fly:** `fly postgres create` then `fly postgres attach <db-app>`.
-2. Set `AI_TOWN_DB_URL` on the service, using the **asyncpg** driver form:
+2. Set `AI_TOWN_DB_URL` on the service. Either spelling works — the app
+   normalizes it (`backend/app/db/url.py`): the scheme becomes the asyncpg one, and
+   libpq's `sslmode` / `channel_binding` query parameters, which asyncpg would
+   reject, are turned into its TLS settings:
 
    ```
    postgresql+asyncpg://USER:PASSWORD@HOST:5432/DBNAME
+   postgresql://USER:PASSWORD@HOST/DBNAME?sslmode=require
    ```
 
 3. Install the persistence deps if you slim them out later — they're already in
@@ -202,14 +206,15 @@ zero-ops alternative to running your own database. It works with the same
    process like this app. The Transaction pooler on `6543` is for serverless and
    is *not* recommended here.)
 
-2. **Change the scheme to `postgresql+asyncpg://`** so SQLAlchemy uses the async
-   driver — otherwise it's identical to the string above:
+2. **Paste it into `AI_TOWN_DB_URL`.** The scheme may stay `postgresql://` or be
+   written `postgresql+asyncpg://`; the app accepts both:
 
    ```
    AI_TOWN_DB_URL=postgresql+asyncpg://postgres.<project-ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres
    ```
 
-   The app detects the `pooler.supabase.com` host and automatically disables
+   The app detects a pooler host (`pooler.supabase.com`, or a Neon endpoint whose
+   hostname contains `-pooler`) and automatically disables
    asyncpg's prepared-statement cache (`statement_cache_size=0`), which sidesteps
    the "prepared statement does not exist" error the pgbouncer-family pooler can
    otherwise throw. No config needed on your side; direct (non-pooler) Postgres is
@@ -228,13 +233,90 @@ the app's tables and (if a prior snapshot exists) resumes the town from it.
 
 ---
 
-## Local Postgres (the live home-machine database)
+## Neon (the live database)
 
-The live town's database runs in Docker on the same machine as the server. It
-moved off Supabase on 2026-11-01; the Supabase project stays **paused as an
-off-site cold backup** (its URL is kept, commented out, in `.env` — don't delete
-it). This is separate from the `db` service in `docker-compose.yml` (different
+The live town's database is a [Neon](https://neon.com) project: Postgres 17,
+region `ap-southeast-1` (Singapore). The server still runs on your own machine —
+`scripts\start.bat` on the desktop or the laptop — and both point at the same
+database, so the town is wherever you open it. It moved here from the local
+container on 2026-12-08 (run `222a9a17…` at Day 66 22:08).
+
+1. **Use the direct connection string, not the pooled one.** In the Neon console:
+   **Connect** → turn **Connection pooling** off. The hostname must *not* contain
+   `-pooler`. This app is one long-lived process holding a handful of connections;
+   it has no use for a pooler, and a direct connection keeps asyncpg's
+   prepared-statement cache on. (If a `-pooler` host is ever used anyway, the app
+   notices and turns the cache off, as it does for Supabase.)
+
+2. **Paste the string into `.env` exactly as Neon gives it:**
+
+   ```
+   AI_TOWN_DB_URL=postgresql://<user>:<password>@ep-<name>.<region>.aws.neon.tech/<dbname>?sslmode=require&channel_binding=require
+   ```
+
+   `backend/app/db/url.py` turns it into what SQLAlchemy + asyncpg take. asyncpg
+   knows neither query parameter: `sslmode` becomes its `ssl` argument, and
+   `channel_binding=require` — which asyncpg cannot do — is honoured as a
+   **verified TLS session** (system trust store, hostname checked), which gives
+   the same guarantee that nobody sits between the server and the database.
+
+3. **Nothing to set up for pgvector** — the app runs `CREATE EXTENSION IF NOT
+   EXISTS vector` on boot (Neon ships 0.8.x).
+
+`scripts/server_ctl.py` (`start.bat` / `stop.bat`) reads the same variable: for a
+remote database it only checks that a connection opens, and **Docker is not
+needed at all**. `AI_TOWN_NEON_URL` is a second name for the Neon string that only
+`scripts/migrate_db.py` reads (as its default target); the server never looks at it.
+
+> **One server at a time.** Two machines can each run a server, but not at the
+> same moment: nothing yet stops two servers from writing the same run, and the
+> one that snapshots last wins. Stop one (`scripts\stop.bat`) before starting the
+> other.
+
+> **Free-tier behaviour.** A Neon free project **scales to zero after 5 minutes
+> without a connection** and wakes on the next one (the first query after a pause
+> takes a moment longer). A running server holds its connections open, so the
+> database stays awake for as long as the server is up — which is also what uses
+> the allowance: **100 CU-hours per month**. Stop the server when nobody is
+> watching and the compute stops being billed against it.
+
+### Moving the database: `scripts/migrate_db.py`
+
+```bash
+python scripts/migrate_db.py              # DRY RUN: row counts on the source, state of the target, the steps
+python scripts/migrate_db.py --execute    # dump -> restore -> verify
+python scripts/migrate_db.py --check      # read-only: where would a server on the target resume?
+```
+
+`--from` / `--to` name the environment variables holding the two URLs (default
+`AI_TOWN_DB_URL` → `AI_TOWN_NEON_URL`), so the same script moves the town back to
+the local container or on to another provider. `--execute` refuses unless no
+server answers on the port and the target's `public` schema holds none of the
+project's tables. It then runs the dump / restore described under "Local
+Postgres" below from the `pgvector/pgvector:pg17` image (this step needs Docker),
+keeps the dump in `~/Documents/AITown-backups/` (`--backup-dir` or
+`AI_TOWN_BACKUP_DIR` to change), and compares the two databases: `count(*)` of
+every table, each run's latest snapshot (run, minute, payload hash), the
+`archived` flags and the sequence positions. The source is opened read-only
+throughout. It prints `host/dbname` only, never a URL.
+
+---
+
+## Local Postgres (cold backup; the live database until 2026-12-08)
+
+The `aitown-pg` Docker container on the desktop held the live database from
+2026-11-01 (when it moved off Supabase) until the move to Neon on 2026-12-08. It
+is **kept, not deleted**: a frozen copy of the town as of Day 66 22:08, and the
+place to move back to if Neon ever has to be left (`python scripts/migrate_db.py
+--from AI_TOWN_NEON_URL --to <a variable holding the local URL>` into an emptied
+database). The Supabase project stays **paused as a second, older off-site cold
+backup** (its URL is kept, commented out, in `.env` — don't delete it). The
+container is separate from the `db` service in `docker-compose.yml` (different
 name, port and volume), so the two never clash.
+
+Pointing `AI_TOWN_DB_URL` back at `127.0.0.1:5433` makes `start.bat` bring the
+container up through Docker exactly as before — but the two databases diverge
+from the moment a server writes to either, so don't run on the backup casually.
 
 **Match the major version to the source.** The Supabase project runs Postgres
 17, so the local container is `pgvector/pgvector:pg17`: `pg_dump` refuses a newer
@@ -286,10 +368,12 @@ After a restore, compare `count(*)` of every `public` table against the source
 before pointing the server at it. The same dump restores back into Supabase (or
 anywhere else) if the town ever has to move again.
 
-**Cold backup.** The paused Supabase project is a frozen off-site copy as of the
-move (Day 131, run `f2024443…`); nothing writes to it any more. Fresh backups
-are local dumps (`pg_dump` against `127.0.0.1:5433` with the same command), kept
-outside the repo.
+**Cold backups.** Three frozen copies, none of them written to any more: the
+`aitown-pg` container itself and the dump taken from it for the move to Neon
+(`AITown-backups/aitown-20261208-0957.dump`, Day 66 22:08 of run `222a9a17…`),
+and the paused Supabase project (Day 131 of run `f2024443…`). Fresh backups of
+the live database are dumps of Neon with the same `pg_dump` command, kept outside
+the repo.
 
 ---
 
@@ -342,7 +426,8 @@ python scripts/archive_run.py --run <run_id> --note "..." --execute  # stop the 
 |---|---|---|---|
 | `e6afdde6…` | Beta 紀元 | Day 1–106 | closed by note only (predates the flag) |
 | `f2024443…` | 正式紀元 (formal era) | Day 1 06:00 – Day 132 00:30 | **archived**, read-only |
-| `7b977300…` | 新紀元 (zh-native era) | from Day 1 (started from the seed) | live: zh-native text, Claude-first chain, narrative layer, faster tempo |
+| `7b977300…` | 第二紀元 / 新紀元 (zh-native era) | Day 1 – Day 50 06:00 (started from the seed) | **archived**, read-only: zh-native text, Claude-first chain, narrative layer; the activation layer went live on D39–49 |
+| `222a9a17…` | 第三紀元 (third era) | from Day 1 (ignited 2026-11-01, from the seed) | **live** — on Neon since 2026-12-08 (moved at Day 66 22:08) |
 
 **Igniting a new era.** Archive the live run (above), then simply boot the server:
 the latest snapshot belongs to an archived run, so it opens a new run at Day 1

@@ -97,9 +97,32 @@ uvicorn backend.app.server:app            # 從 repo 根目錄啟動,開 http://
 `AI_TOWN_LIVE` 沒設(或設 `0`)時,一律走內建的確定性 mock provider,零成本、記憶體內運行。
 要看繁中原生小鎮,另外設 `AI_TOWN_LANG=zh-tw`(mock 也會產出中文)。
 
-### 2. 本機 Postgres(pgvector,Docker)
+### 2. 資料庫:Neon(正式小鎮)或本機 Postgres
 
-正式運行的小鎮把資料庫放在本機 Docker 容器裡,完整步驟(含 dump / restore)見 [`docs/deploy.md`](docs/deploy.md#local-postgres-the-live-home-machine-database):
+正式運行的小鎮把資料庫放在 [Neon](https://neon.com)(Postgres 17 + pgvector,新加坡),server 則在自己的機器上開;
+桌機和筆電連的是同一個資料庫。在 repo 根目錄的 `.env` 把 Neon 給的 **direct** 連線字串(主機名不含 `-pooler`)原樣貼上即可:
+
+```
+AI_TOWN_DB_URL=postgresql://<user>:<password>@ep-<name>.<region>.aws.neon.tech/<dbname>?sslmode=require&channel_binding=require
+```
+
+`postgresql://` 和 `postgresql+asyncpg://` 兩種寫法都收;`sslmode` / `channel_binding` 由 `backend/app/db/url.py` 轉成 asyncpg 的 TLS 設定。
+細節、免費層的行為(閒置 5 分鐘縮到零、每月 100 CU-hours)和搬家腳本 `scripts/migrate_db.py` 見 [`docs/deploy.md`](docs/deploy.md#neon-the-live-database)。
+
+**第二台機器怎麼接上**(不需要 Docker):
+
+```bash
+git clone <this repo> && cd AITown
+pip install -r requirements.txt
+# 把第一台機器的 .env 複製到 repo 根目錄(金鑰與 AI_TOWN_DB_URL 都在裡面;.env 不進版控)
+scripts\start.bat
+```
+
+`start.bat` 會先確認資料庫連得上,再從最新快照接著跑。**同一時間只開一台**:換機器前先在原本那台跑 `scripts\stop.bat`,
+目前沒有機制阻止兩個 server 同時寫同一個 run。
+
+想完全離線、或要一份自己的資料庫,可以改用本機 Docker 容器(搬到 Neon 之前的正式資料庫,現在留作冷備份),
+完整步驟(含 dump / restore)見 [`docs/deploy.md`](docs/deploy.md#local-postgres-cold-backup-the-live-database-until-2026-12-08):
 
 ```bash
 docker volume create aitown-pgdata
@@ -110,8 +133,8 @@ docker run -d --name aitown-pg --restart unless-stopped \
   pgvector/pgvector:pg17
 ```
 
-接著在 repo 根目錄的 `.env` 設 `AI_TOWN_DB_URL=postgresql+asyncpg://aitown:<password>@127.0.0.1:5433/aitown`。
-伺服器啟動時會自己 `CREATE EXTENSION IF NOT EXISTS vector` 並建表。
+接著在 `.env` 設 `AI_TOWN_DB_URL=postgresql+asyncpg://aitown:<password>@127.0.0.1:5433/aitown`。
+不論哪一種資料庫,伺服器啟動時都會自己 `CREATE EXTENSION IF NOT EXISTS vector` 並建表。
 (`docker-compose.yml` 裡另有一個 `pgvector/pgvector:pg16` 的 `db` 服務,是給容器測試用的,和上面這個互不衝突。)
 
 ### 3. 接上真的模型
@@ -137,7 +160,8 @@ scripts\stop.bat      :: 標準關機
 ```
 
 - **`start.bat`**:
-  - 確認 Docker 的 `aitown-pg` 容器在跑,沒跑就啟動並等到 DB 就緒;
+  - 依 `AI_TOWN_DB_URL`(真正的環境變數優先,其次 `.env`)確認資料庫:遠端資料庫(Neon 等)只確認連得上,連不上就報錯退出,不需要 Docker;
+    指向本機容器(`127.0.0.1:5433`)時,確認 Docker 的 `aitown-pg` 在跑,沒跑就啟動並等到 DB 就緒;
   - 8010 已經有 server 時,只提示「已在運行」就退出,不會開第二份;
   - 以獨立行程啟動 uvicorn,關掉命令視窗也不會跟著停;
   - log 寫在 `%LOCALAPPDATA%\AITown\logs\server.log`(repo 外);
@@ -145,7 +169,7 @@ scripts\stop.bat      :: 標準關機
 - **`stop.bat`**(標準關機程序):
   1. pause,凍結時鐘;
   2. 等背景工作歸零(`inflight` 0)、快照定稿(`drained`);
-  3. 確認 DB 裡的快照和凍結的時鐘一致;
+  3. 確認 DB 裡的快照和凍結的時鐘一致(透過 `scripts/db_check.py` 走專案自己的連線,本機與遠端同一套查法);
   4. 停掉 server。
   - 任何一步沒過,就讓 server 保持 pause 狀態繼續開著,不硬關。再跑一次即可。
 - 兩個腳本都會先設好 `PYTHONIOENCODING=utf-8`,並帶上 `AI_TOWN_GATE_DIAG=1`、`AI_TOWN_BUDGET_USD=30` 這兩個預設值(環境裡已經設定的值優先)。金鑰和 DB 連線仍由 server 自己讀 `.env`。
@@ -168,7 +192,10 @@ scripts\stop.bat      :: 標準關機
 | `AI_TOWN_BUDGET_USD` | 花費上限,到了全部落到 mock;`<=0` = 不設上限 | `10.0` |
 | `AI_TOWN_DIALOGUE_CAP` | 每個模擬日的對話上限(僅 live;`0` = 不限) | `AI_TOWN_PACE_DIALOGUE_CAP`(20) |
 | `AI_TOWN_MEETUPS` | `1` = mock 模式也啟用約見(live 一律啟用) | 未設 |
-| `AI_TOWN_DB_URL` | Postgres + pgvector(`postgresql+asyncpg://…`);未設 = 記憶體內 | 未設 |
+| `AI_TOWN_DB_URL` | Postgres + pgvector;`postgresql+asyncpg://…` 或供應商給的原始 `postgresql://…?sslmode=require…` 皆可;未設 = 記憶體內 | 未設 |
+| `AI_TOWN_NEON_URL` | 只給 `scripts/migrate_db.py` 當預設搬家目標;server 不讀 | 未設 |
+| `AI_TOWN_BACKUP_DIR` | `migrate_db.py` 存放 dump 的目錄(repo 外) | `~/Documents/AITown-backups` |
+| `AI_TOWN_PORT` | `start.bat` / `stop.bat` / `migrate_db.py` 使用的 server 埠 | `8010` |
 | `AI_TOWN_RESUME` | `0` = 忽略最新快照,從 Day 1 開新 run | `1` |
 | `AI_TOWN_DAY_SPEED` | 白天速度(每真實秒的模擬分鐘數) | `1` |
 | `AI_TOWN_NIGHT_SPEED` | 全鎮入睡時的夜間快轉速度 | `20` |
@@ -279,14 +306,16 @@ flowchart TB
 ```
 
 `scripts/` 裡是一次性的維運腳本(全部預設 dry-run,`--execute` 才真跑):`archive_run.py`(封存紀元)、
-`backfill_chapters.py`、`backfill_chapter_ledger.py`、`reclose_chapter.py`、`fix_wish_born.py`,以及無頭單日模擬 `run_day.py`。
+`backfill_chapters.py`、`backfill_chapter_ledger.py`、`reclose_chapter.py`、`fix_wish_born.py`、`migrate_db.py`(資料庫搬家,附唯讀的 `--check`),以及無頭單日模擬 `run_day.py`。
+`server_ctl.py`(`start.bat` / `stop.bat` 的實作)和它呼叫的唯讀小工具 `db_check.py` 也在這裡。
 
 ---
 
 ## 歷史
 
 先前的「正式紀元」(run `f2024443…`,Day 1–132)已用 `scripts/archive_run.py` 封存(`simulation_runs.archived`),唯讀但仍可回放。
-目前運行的是從 seed 重新開始的新紀元(run `7b977300…`):繁中原生文字、Claude 優先的模型鏈、敘事層,節奏也調快了一檔。
+接著的第二紀元(run `7b977300…`,Day 1–50,從 seed 重新開始:繁中原生文字、Claude 優先的模型鏈、敘事層,活化層在 D39–49 上線)也已封存。
+目前運行的是第三紀元(run `222a9a17…`,2026-11-01 從 seed 點燃);資料庫在 2026-12-08(Day 66 22:08)從本機 Docker 搬到 Neon,本機容器留作冷備份。
 
 ---
 
@@ -300,7 +329,7 @@ flowchart TB
 ## 文件
 
 - [`docs/watch-reports/`](docs/watch-reports/):依日期歸檔的觀察報告、診斷與交付紀錄(歷史文件,不回頭改)。
-- [`docs/deploy.md`](docs/deploy.md):容器部署、本機 Postgres(pgvector:pg17)、快照續跑與紀元封存。
+- [`docs/deploy.md`](docs/deploy.md):容器部署、Neon(正式資料庫)與搬家腳本、本機 Postgres(pgvector:pg17,冷備份)、快照續跑與紀元封存。
 - [`docs/admin.md`](docs/admin.md):營運 / 上帝模式端點、預設 dry-run 的維護操作,以及從 `snapshot_archive` 復原。
 - [`docs/event-contract.md`](docs/event-contract.md):前端與資料庫共用的結構化事件格式、動詞表與敘事分級。
 - [`docs/free-text-checklist.md`](docs/free-text-checklist.md):任何新的自由文本路徑上線前必須逐項打勾的防線清單(roster、三道閘門、診斷 log),附現有路徑的盤點。
