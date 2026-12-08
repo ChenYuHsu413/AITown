@@ -32,6 +32,7 @@ from .models import (
     Base, ChapterRow, DailyDigest, EventRow, LLMCallRow, MemoryRow, PublicObject, RelationshipDelta, SimulationRun,
     SnapshotArchive, TranslationCacheRow, WishAttemptRow, WishRow, WorldSnapshot,
 )
+from .url import normalize
 
 
 @dataclass
@@ -87,12 +88,13 @@ class _DeltaWrite:
 
 class Persistence:
     def __init__(self, db_url: str, embedder: EmbeddingProvider | None = None):
-        # Supabase's Session pooler (pgbouncer-family) can choke on asyncpg's
-        # prepared-statement cache; disabling it is harmless on a direct
-        # Postgres, so we only pay the tiny cost when actually talking to a pooler.
-        connect_args = {"statement_cache_size": 0} if "pooler.supabase.com" in db_url else {}
+        # The one place an engine is made. normalize() accepts the provider's raw
+        # libpq string (sslmode / channel_binding) and turns asyncpg's
+        # prepared-statement cache off on a pgbouncer-family pooler, which can choke
+        # on it; a direct Postgres keeps the cache.
+        url, connect_args = normalize(db_url)
         self.engine: AsyncEngine = create_async_engine(
-            db_url, pool_size=5, connect_args=connect_args)
+            url, pool_size=5, connect_args=connect_args)
         self.session = async_sessionmaker(self.engine, expire_on_commit=False)
         self.embedder = embedder or MockEmbedding()
         self.run_id: str = ""
