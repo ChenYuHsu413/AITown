@@ -56,6 +56,8 @@ class Location:
     closed_days: list[int] = field(default_factory=list)  # weekly days off (0=Mon..6=Sun); no takings then
     broken: bool = False     # equipment fault -> 0.6x takings until Long repairs it (see engine)
     closed_on: int = 0       # sim day (1-based) the owner chose not to open (see agents/dayplan.py)
+    vacant: bool = False     # a shop with nobody running it (agents/population.py): no service, no takings
+    loss_weeks: int = 0      # consecutive weeks the shop lost money
     # World objects that live here. Each: {"id", "name", "state": in_progress|completed,
     # "progress": 0.0-1.0, "created_by": agent_id}. Pure Level-0 state; the creator's
     # `work` here nudges progress (see advance_landmark).
@@ -94,6 +96,11 @@ class World:
         self.facts: list[dict] = []
         # Works (agents/works.py): things residents make, in progress and finished.
         self.works: list[dict] = []
+        # Population (agents/population.py). ``agents`` is who lives here now;
+        # ``gone`` keeps, whole, those who moved away or died; ``family`` is the
+        # town's newborns: {"name", "gender", "born_day", "parents"}.
+        self.gone: dict[str, Agent] = {}
+        self.family: list[dict] = []
 
     # ---- world effects (rain / festival) ----------------------------
 

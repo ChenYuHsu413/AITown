@@ -846,6 +846,113 @@ def wish_generation_prompt(agent: "Agent", material: dict, rejection: str = "") 
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
+def add_to_roster(en: str, zh: str, gender: str) -> None:
+    """A newcomer joins the cast: from this call on every prompt's roster, gender
+    list and pronoun gate knows the name (agents/population.py)."""
+    global _ROSTER
+    if not any(e.lower() == en.lower() for e, _z, _g in _ROSTER):
+        _ROSTER = _ROSTER + [(en, zh, gender)]
+
+
+_OCCUPATION_ASK = {
+    "office_worker": "works at the town office",
+    "market_vendor": "keeps a stall at the market",
+    "gardener": "tends the park",
+    "freelancer": "works from home for clients elsewhere",
+    "retired": "no longer works; lives on a pension",
+    "shop_owner": "comes to open a shop of their own in the empty shop premises",
+}
+
+
+def persona_prompt(ctx: dict, rejection: str = "") -> list[dict]:
+    """ONE person who is about to move to the town (decision.generate_persona). The
+    model proposes; population.validate_persona decides whether that person can
+    exist, field by field, and a refusal comes back here as ``rejection``."""
+    child = bool(ctx.get("child"))
+    who = ("a child between {lo} and {hi} who is being adopted by two residents, {a} and {b}"
+           .format(lo=ctx["age"][0], hi=ctx["age"][1], a=ctx["parents"][0], b=ctx["parents"][1]) if child else
+           "an adult between {lo} and {hi} who is moving to the town to live".format(lo=ctx["age"][0], hi=ctx["age"][1]))
+    fields = ('{"name": "...", "roman": "...", "gender": "male|female", "age": <int>, '
+              + ("" if child else '"occupation": "...", ')
+              + '"personality": {"extraversion": 0..1, "agreeableness": 0..1, "openness": 0..1, '
+              '"neuroticism": 0..1, "conscientiousness": 0..1}, '
+              + ("" if child else '"romantic_inclination": 0..1, "orientation": {"same": 0..1, "other": 0..1}, ')
+              + '"traits": ["...", "..."], "speech_style": "...", "self_description": "...", "reason": "..."'
+              + ("" if child or "shop_owner" not in ctx.get("occupations", []) else ', "shop_name": "..."') + "}")
+    system = (
+        f"You invent ONE new person for a small riverside town in a life simulation: {who}. They are "
+        f"an ordinary, specific person with a life behind them -- not a hero, not a mystery, not a "
+        f"copy of anyone already there. Respond ONLY with JSON: {fields}\n"
+        "- name: their name as it is written, 2-4 Chinese characters. It must not be, contain, or be "
+        "contained in the name of anyone or any place listed below.\n"
+        "- roman: that name in lower-case latin letters only (3-12 letters, no spaces), unused below.\n"
+        "- age: a whole number in the range given.\n"
+        + ("" if child else
+           "- occupation: exactly one of the keys offered below.\n"
+           "- romantic_inclination: how open they are to romance at all (0 = not at all).\n"
+           "- orientation: how drawn they are to their own gender (\"same\") and to the other "
+           "(\"other\"), each 0..1.\n")
+        + "- personality: five numbers, each 0..1; make them a real mix, not all middling.\n"
+        "- traits: 1-3 single words for their nature.\n"
+        "- speech_style: one short phrase for how they talk.\n"
+        "- self_description: ONE first-person sentence: who they are and where their life stands "
+        "right now.\n"
+        + ("- reason: ONE first-person sentence a child would say about coming to live with this "
+           "family. Do not say what the two adults feel.\n" if child else
+           "- reason: ONE first-person sentence: why they came to this town. It is about their own "
+           "life before; it does not mention any resident by name and decides nothing for anyone "
+           "here.\n")
+        + ("" if child or "shop_owner" not in ctx.get("occupations", []) else
+           "- shop_name: only if occupation is shop_owner: the name of their shop, 2-8 Chinese "
+           "characters, unused below; otherwise \"\".\n")
+        + "Free text is written in the first person and never refers to themself by name."
+        + roster_directive() + roster_gender_directive()
+        + _lang_directive() + dialogue_locale_directive() + " Task: persona."
+    )
+    lines = ["People who already exist (names are taken): " + ", ".join(ctx["taken_people"]) + ".",
+             "Places (names are taken): " + ", ".join(ctx["places"]) + "."]
+    if not child:
+        lines.append("Occupations offered:\n" + "\n".join(
+            f"- {k}: {_OCCUPATION_ASK.get(k, k)}" for k in ctx["occupations"]))
+        lines.append("Who lives here now (age, work):\n" + "\n".join(f"- {x}" for x in ctx["residents"]))
+        lines.append("Make someone who would add something the town does not already have.")
+    else:
+        lines.append(f"The two adults adopting: {ctx['parents'][0]} and {ctx['parents'][1]}.")
+    if rejection:
+        lines.append("\nYour previous proposal was REJECTED for these reasons:\n  " + rejection
+                     + "\nPropose again, fixing every one of them.")
+    return [{"role": "system", "content": system}, {"role": "user", "content": "\n".join(lines)}]
+
+
+def mourning_prompt(agent: "Agent", ctx: dict) -> list[dict]:
+    """ONE resident's own memory of someone's death (decision.write_mourning). That
+    the person died, of what, and that this resident was close to them are settled
+    facts; the model writes only how THIS resident holds it, in their own words."""
+    me, dead = agent.name, ctx["dead"]
+    system = (
+        f"A resident of a small town, {dead}, has died ({ctx['cause']}). You write the memory that "
+        f"ONE other resident, {me}, keeps of this -- one or two short first-person sentences, in "
+        f"{me}'s own voice: what {dead} was to them and how the loss sits with them today. Ground "
+        f"it only in what is given below; do not invent last words, a funeral, a cause, or anything "
+        f"that happened. It is {me}'s grief alone: say nothing of how anyone else feels. {me} never "
+        f"refers to themself by name. At most 80 characters. "
+        'Respond ONLY with JSON: {"memory": "..."}.'
+        + roster_directive() + roster_gender_directive() + _lang_directive()
+        + dialogue_locale_directive() + " Task: mourning."
+    )
+    lines = [f"You are {character_card(agent)} Your mood: {ctx['mood']}.",
+             f"{dead} was {ctx['age']}. To you, {dead} was {ctx['bond']}."]
+    if ctx.get("impression"):
+        lines.append(f"Your lasting impression of {dead}: \"{ctx['impression']}\"")
+    if ctx.get("memories"):
+        lines.append(f"What you remember about {dead}:\n" + "\n".join(f"- {m}" for m in ctx["memories"]))
+    hint = local_pronoun_hint([me, dead, *(ctx.get("memories") or [])])
+    if hint:
+        lines.append(hint)
+    lines.append(f"Write {me}'s memory of {dead}'s death.")
+    return [{"role": "system", "content": system}, {"role": "user", "content": "\n".join(lines)}]
+
+
 _WORK_CONTENT_ASK = {
     "food": "the dish itself: what goes into it, how it looks and tastes, how it is served",
     "drink": "the drink itself: what goes into it, how it looks and tastes, how it is served",

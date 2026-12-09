@@ -41,6 +41,9 @@
 | 作品內容(第 4 站) | `work_content`(smart):`{"content"}`,作品是什麼 | 作品的 `content`、`works` 表、事實帳 meta | 1 ✓ roster + 性別 + 代名詞提示;2 —(描述物件,沒有「我」;`writing` 類是作品本文);3 ✓ `_knowledge_lang_ok`;4 ✓ `gender_ok`(先跑,roster 空就 fail-loud);5 ✓;6 ✓ `[gender-reject]`;7 ✓ `no_floor`,寫不出來作品停在 `finishing`,隔天結算再問,不落罐頭。測試:`test_free_text_checklist.WorkContent`、`test_works.Defences` |
 | 專案名稱(第 4 站) | `day_plan.project.name`(晨間計畫的新欄位) | 作品 `name`、記憶、事件、事實帳 | 沿用晨間計畫的 1、2、5、6;3 ✓ `_knowledge_lang_ok`;4 ✓ `gender_ok`;7 不合格只丟掉 project(記入 `dropped`),其餘計畫照常 |
 | 邀人一起做的意圖句(第 4 站) | 沒有新 task:規則寫的意圖句進 `dialogue_turn` | 事件(say) | 沿用逐輪台詞;對方答不答應由 `works.invite_answer`(對方自己的友誼、感受、親和性骰)決定 |
+| 新居民人設(第 5 站) | `persona`(smart):結構欄位 + `reason` / `self_description` / `speech_style` | 新居民的 profile、第一筆 biography 記憶、roster、快照 `profile_full` | 1 ✓ roster + 性別(也讓名字不撞);2 ✓ 三段自由文本是本人第一人稱,出現自己的名字就拒收(`self_third_person`);3 ✓ `_knowledge_lang_ok`(三段各自過);4 ✓ `gender_ok`(三段各自過,先跑);5 ✓;6 ✓;7 ✓ `no_floor`;結構欄位另由 `population.validate_persona` 規則驗(名字不撞居民/離開者/過世者/新生兒/地點、數值範圍、年齡、職業在提供清單內),不過就帶著理由重試 `PERSONA_RETRIES` 次,仍不過這週沒有人搬來,不落罐頭人。落地當下 `engine.refresh_roster()`,所有性別防線立刻認得新名字。測試:`test_population.Arriving` |
+| 悼念記憶(第 5 站) | `mourning`(smart):`{"memory"}`,親近的人對一場死亡的第一人稱記憶 | 悼念者的 biography 記憶 | 1 ✓ roster + 性別 + 代名詞提示;2 ✓ 第一人稱,出現自己的名字就拒收;3 ✓;4 ✓(先跑);5 ✓;6 ✓ `[gender-reject]`;7 ✓ `no_floor`;全部 provider 都寫不出來時落規則組的平白句(`texts.death_mourn_self`:誰走了、怎麼走的),不是模型罐頭——死亡不等人。過世者留在 roster(名字 + 性別),之後提到他的句子照常受閘門管。測試:`test_population.Death` |
+| 人口事件的其餘文字(第 5 站) | **沒有**:搬走、回來、生病、康復、歇業、接手、開店、資遣、出生、領養的記憶與事實句全由 `texts.T` 模板組;新生兒名字取自固定名單 | 記憶、事件、事實帳 | 不是模型輸出 |
 | 願望的「已成定局」閘門(第 3 站) | `fact_redo`:只回 `{"redo": true|false}` | 不落地(只決定收不收) | 無自由文本;判不了就只留結構規則,不擋 |
 
 **已知限制**:`gender_ok` 只判斷「只點名一位居民」的句子,同時點名兩人以上的句子不猜代名詞歸屬,一律放行。例如「等歐拉,她說…安哥」會漏掉。要不要放寬,等開發者裁決。

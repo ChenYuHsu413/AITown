@@ -162,6 +162,13 @@ class MockProvider(LLMProvider):
             })[outcome]
             refs = re.findall(r"\[([0-9a-f]{8})\]", raw)[:2]
             parsed = {"biography_line": line, "emotional_residue": residue, "memory_refs": refs}
+        elif "task: persona" in prompt:
+            parsed = self._persona(" ".join(m.get("content", "") for m in messages), rng, zh)
+        elif "task: mourning" in prompt:
+            raw = " ".join(m.get("content", "") for m in messages)
+            dead = (re.search(r"memory of (\S+?)'s death", raw) or re.search(r"(x)", "x")).group(1)
+            parsed = {"memory": (f"{dead}走了。想起以前常常一起說話,心裡空了一塊。" if zh
+                                 else f"{dead} is gone. We used to talk so often; there is a hollow where that was.")}
         elif "task: work_content" in prompt:
             raw = " ".join(m.get("content", "") for m in messages)
             name = (re.search(r'Write what "(.+?)" is', raw) or re.search(r"(x)", "x")).group(1)
@@ -320,6 +327,38 @@ class MockProvider(LLMProvider):
             output_tokens=len(text) // 4,
             latency_ms=rng.randint(5, 20),
         )
+
+    # The floor's newcomer: a plain, valid person, deterministic per prompt, picked
+    # from names nobody in the prompt already has.
+    @staticmethod
+    def _persona(raw: str, rng: random.Random, zh: bool) -> dict:
+        child = "being adopted" in raw
+        pool = [("林晴", "linqing", "female"), ("周遠", "zhouyuan", "male"), ("葉禾", "yehe", "female"),
+                ("宋嶼", "songyu", "male"), ("唐棠", "tangtang", "female"), ("柏川", "bochuan", "male"),
+                ("沈溪", "shenxi", "female"), ("顧北", "gubei", "male")]
+        free = [p for p in pool if p[0] not in raw and f"({p[1]})" not in raw] or pool
+        name, roman, gender = free[rng.randrange(len(free))]
+        offered = re.findall(r"^- (\w+): ", raw.split("Occupations offered:", 1)[-1].split("Who lives here", 1)[0],
+                             re.M) if "Occupations offered:" in raw else []
+        occupation = ("shop_owner" if "shop_owner" in offered else
+                      (offered[rng.randrange(len(offered))] if offered else "office_worker"))
+        u = lambda: round(0.2 + 0.6 * rng.random(), 2)   # noqa: E731
+        out = {"name": name, "roman": roman, "gender": gender,
+               "age": rng.randint(6, 11) if child else rng.randint(24, 58),
+               "personality": {k: u() for k in ("extraversion", "agreeableness", "openness", "neuroticism",
+                                                "conscientiousness")},
+               "traits": ["安靜", "細心"] if zh else ["quiet", "careful"],
+               "speech_style": "說話慢,想清楚才開口" if zh else "speaks slowly, thinks before answering",
+               "self_description": ("我剛搬來,還在認識這個地方。" if zh else "I have just arrived and am still learning this place."),
+               "reason": ("以前住的地方太吵,想找個安靜的小鎮重新開始。" if zh
+                          else "The place I lived before was too loud; I wanted somewhere quiet to start again.")}
+        if child:
+            out["reason"] = "我想要一個可以回去的家。" if zh else "I wanted a home to come back to."
+        else:
+            out.update({"occupation": occupation, "romantic_inclination": u(),
+                        "orientation": {"same": round(rng.random() * 0.4, 2), "other": u()},
+                        "shop_name": "晨光小舖" if occupation == "shop_owner" else ""})
+        return out
 
     # The floor's making: a resident with a project under way puts an afternoon into
     # it on most free days, and now and then someone with nothing on starts a small

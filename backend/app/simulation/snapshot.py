@@ -71,7 +71,8 @@ if TYPE_CHECKING:
 #   v16 -> v17: the living town -- rule-triggered life events and changing
 #             relationships (eligible_since / pending_* / lives_with / status ride the
 #             state dict, estranged rides the relationship dict), the fact ledger
-#             (`facts`), works and skills (`works`; skills / lessons ride the state
+#             (`facts`), population (`gone`, `family`, each agent's `profile_full`,
+#             a location's owner / vacant / loss_weeks), works and skills (`works`; skills / lessons ride the state
 #             dict), and objects that remember being tended. Absent on a v16
 #             snapshot: nothing pending, nobody estranged, an empty ledger (see
 #             scripts/backfill_facts.py).
@@ -87,6 +88,9 @@ def capture(engine: "SimulationEngine", world: "World", decisions: "DecisionEngi
         "schema_version": SCHEMA_VERSION,
         "minute": engine.now,
         "agents": {aid: _capture_agent(a) for aid, a in world.agents.items()},
+        # v17: those who moved away or died, kept whole; and the town's newborns.
+        "gone": {aid: _capture_agent(a) for aid, a in world.gone.items()},
+        "family": [dict(f) for f in world.family],
         "rumors": {rid: dataclasses.asdict(r) for rid, r in decisions.rumors.rumors.items()},
         "secrets": {sid: dataclasses.asdict(s) for sid, s in decisions.secrets.secrets.items()},
         "locations": {
@@ -97,6 +101,9 @@ def capture(engine: "SimulationEngine", world: "World", decisions: "DecisionEngi
                 "landmarks": [dict(lm) for lm in loc.landmarks],
                 "broken": loc.broken,
                 "closed_on": loc.closed_on,
+                # v17: a shop can change hands, stand empty, or be renamed by a newcomer
+                "owner": loc.owner, "vacant": loc.vacant, "loss_weeks": loc.loss_weeks,
+                "name_zh": loc.name_zh,
             }
             for lid, loc in world.locations.items()
         },
@@ -122,7 +129,11 @@ def _capture_agent(agent) -> dict:
             "daily_wage": agent.profile.daily_wage,
             "goals": [dict(g) for g in agent.profile.goals],
             "romantic_inclination": agent.profile.romantic_inclination,   # mutated by life-change hooks
+            "age": agent.profile.age,
         },
+        # v17: the whole profile, so a resident who was not in the seed (a newcomer,
+        # an adopted child) can be rebuilt from the snapshot alone.
+        "profile_full": dataclasses.asdict(agent.profile),
         "routine": {
             "weekday": [[e.start, e.action, e.location] for e in r.entries],
             "weekend": [[e.start, e.action, e.location] for e in r._weekend],
@@ -156,10 +167,23 @@ def restore(payload: dict, engine: "SimulationEngine", world: "World",
 
     minute = int(payload.get("minute", engine.now))
 
-    for aid, adata in (payload.get("agents") or {}).items():
-        agent = world.agents.get(aid)
-        if agent is not None and isinstance(adata, dict):
-            _restore_agent(agent, adata)
+    # v17: population. Someone who left or died is moved out of the live cast;
+    # someone the seed never knew is rebuilt from their stored profile. An older
+    # snapshot has neither key: the seeded ten, all here.
+    gone = payload.get("gone") if isinstance(payload.get("gone"), dict) else {}
+    for aid, adata in list((payload.get("agents") or {}).items()) + list(gone.items()):
+        if not isinstance(adata, dict):
+            continue
+        agent = world.agents.get(aid) or world.gone.get(aid) or _new_agent(adata)
+        if agent is None:
+            continue
+        _restore_agent(agent, adata)
+        world.agents.pop(aid, None)
+        world.gone.pop(aid, None)
+        (world.gone if aid in gone else world.agents)[aid] = agent
+    if "family" in payload:
+        world.family = [dict(f) for f in (payload.get("family") or []) if isinstance(f, dict)]
+    engine.refresh_roster()
 
     if "rumors" in payload:
         decisions.rumors.rumors = _restore_rumors(payload.get("rumors") or {})
@@ -182,6 +206,12 @@ def restore(payload: dict, engine: "SimulationEngine", world: "World",
                 loc.broken = bool(ldata["broken"])
             if "closed_on" in ldata:     # v15+; older snapshots: no unplanned closure
                 loc.closed_on = int(ldata["closed_on"] or 0)
+            if "owner" in ldata:         # v17+; older snapshots keep the seed's owner
+                loc.owner = str(ldata["owner"] or "")
+                loc.vacant = bool(ldata.get("vacant"))
+                loc.loss_weeks = int(ldata.get("loss_weeks") or 0)
+                if ldata.get("name_zh"):
+                    loc.name_zh = str(ldata["name_zh"])
 
     if "active_effects" in payload:
         world.active_effects = [dict(e) for e in (payload.get("active_effects") or [])]
@@ -228,6 +258,23 @@ def _overlay(obj, data: dict) -> None:
             setattr(obj, key, value)
 
 
+def _new_agent(adata: dict):
+    """A resident the seed does not have, from their stored profile (v17+). Returns
+    None when the snapshot does not carry one (nothing to build from)."""
+    from ..agents.agent import Agent
+    from ..agents.core import AgentState, Profile
+    from ..agents.routine import Routine, RoutineEntry
+    full = adata.get("profile_full")
+    if not isinstance(full, dict) or not full.get("id") or not full.get("name"):
+        return None
+    profile = Profile(id=str(full["id"]), name=str(full["name"]), age=int(full.get("age") or 30),
+                      occupation=str(full.get("occupation") or ""), personality=dict(full.get("personality") or {}))
+    _overlay(profile, full)
+    home = str((adata.get("state") or {}).get("location") or "")
+    return Agent(profile=profile, state=AgentState(location=home),
+                 routine=Routine([RoutineEntry(23 * 60, "sleep", home)]))
+
+
 def _restore_agent(agent, adata: dict) -> None:
     _overlay(agent.state, adata.get("state") or {})
 
@@ -240,6 +287,8 @@ def _restore_agent(agent, adata: dict) -> None:
         agent.profile.goals = [dict(g) for g in prof["goals"] if isinstance(g, dict)]
     if "romantic_inclination" in prof:               # v9+; older snapshots keep the seed value
         agent.profile.romantic_inclination = float(prof["romantic_inclination"])
+    if "age" in prof:                                # v17+; people grow older
+        agent.profile.age = int(prof["age"])
 
     rt = adata.get("routine") or {}                  # v8+; a transitioned routine rides along
     if isinstance(rt.get("weekday"), list) and rt["weekday"]:

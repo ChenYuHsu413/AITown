@@ -158,7 +158,7 @@ def build_router(live: bool | None = None) -> LLMRouter:
         # zh-native knowledge: every free-text task now writes Chinese, so none of
         # them may fall back onto a model that garbles it.
         for t in ("reflection", "distort", "leak", "summary", "chapter_closure", "wish_generation",
-                  "work_content"):
+                  "work_content", "persona", "mourning"):
             task_chains[t] = zh_reliable
 
     # ---- paid-first config (AI_TOWN_PAID=1) ---------------------------
@@ -207,6 +207,8 @@ def build_router(live: bool | None = None) -> LLMRouter:
         task_chains["chapter_closure"] = [deepseek, zh_second] + existing("chapter_closure", "smart")
         task_chains["wish_generation"] = [deepseek, zh_second] + existing("wish_generation", "smart")
         task_chains["work_content"] = [deepseek, zh_second] + existing("work_content", "smart")
+        task_chains["persona"] = [deepseek, zh_second] + existing("persona", "smart")
+        task_chains["mourning"] = [deepseek, zh_second] + existing("mourning", "smart")
         task_chains["translate"] = [translator, zh_second] + existing("translate", "cheap")
         for t in ("should_talk", "importance", "mood", "summary", "appraise", "distort"):
             task_chains[t] = tail(existing(t, "cheap"))

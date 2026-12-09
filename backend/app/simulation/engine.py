@@ -28,6 +28,7 @@ from .. import pacing
 from ..agents import dayplan as dayplan_mod
 from ..agents import facts as facts_mod
 from ..agents import works as works_mod
+from ..agents import population as population_mod
 from ..agents import mood as mood_mod
 from ..agents import texts
 from ..agents import wishes as wishes_mod
@@ -156,6 +157,18 @@ _EN_TEMPLATES = {
     "eat": "{actor} is eating at {loc}",
     "work": "{actor} is working at {loc}",
     "make": "{actor} is making something at {loc}",
+    "town_arrived": "{actor} moved to town",
+    "town_left": "{actor} moved away from town",
+    "town_returned": "{actor} came back to town",
+    "fell_ill": "{actor} fell ill",
+    "recovered": "{actor} is well again",
+    "died": "{actor} died",
+    "shop_closed": "{loc} closed its doors",
+    "laid_off": "{actor} was let go from {loc}",
+    "shop_taken": "{actor} took over {loc}",
+    "shop_opened": "{actor} opened a shop at {loc}",
+    "child_born": "{actor} and {target} had a baby: {text}",
+    "child_adopted": "{actor} and {target} adopted a child",
     "work_started": "{actor} started making \"{text}\" at {loc}",
     "work_done": "{actor} finished \"{text}\" at {loc}",
     "work_failed": "{actor}'s \"{text}\" came to nothing",
@@ -228,6 +241,8 @@ WORK_VERBS = frozenset({"work_started", "work_done", "work_failed", "work_sold",
                         "menu_added", "skill_up", "collab_joined", "collab_declined"})
 
 CHRONICLE_VERBS = {
+    "town_arrived", "town_left", "town_returned", "fell_ill", "recovered", "died",
+    "shop_closed", "shop_taken", "shop_opened", "child_born", "child_adopted", "laid_off",
     "work_started", "work_done", "work_failed", "work_sold", "work_gifted", "menu_added", "skill_up",
     "collab_joined", "collab_declined",
     "confide", "confronted", "landmark_done", "belief", "broke",
@@ -246,6 +261,9 @@ CHRONICLE_ICONS = {
     "jealous": "🌧️", "estranged": "🧊", "reconciled": "🤝", "reconcile_failed": "🤝",
     "breakdown": "🛠️", "repaired": "🔧", "met_up": "🫂", "stormed_off": "💢", "promise_missed": "⌛", "skipped_work": "🛋️", "made_object": "🪧",
     "chapter_closed": "📖", "chapter_started": "📗",
+    "town_arrived": "🧳", "town_left": "🚪", "town_returned": "🏡", "fell_ill": "🤒", "recovered": "🌱",
+    "died": "🕯️", "shop_closed": "🔒", "shop_taken": "🗝️", "shop_opened": "🏪", "child_born": "👶",
+    "child_adopted": "🧒", "laid_off": "📭",
     "work_started": "🧰", "work_done": "✨", "work_failed": "🥀", "work_sold": "🪙", "work_gifted": "🎁",
     "menu_added": "🍽️", "skill_up": "📈", "collab_joined": "🤲", "collab_declined": "🤲",
 }
@@ -317,7 +335,8 @@ class SimulationEngine:
         # Publish the cast to the prompt builders so every free-text prompt can
         # forbid inventing names (Lengyue must never become a hallucinated name).
         from ..llm.prompts import builders
-        builders.set_roster([(a.id.capitalize(), a.name, a.profile.gender) for a in world.agents.values()])
+        builders.set_roster([(a.id.capitalize(), a.name, a.profile.gender)
+                             for a in list(world.agents.values()) + list(world.gone.values())])
         # Places too, so zh dialogue speaks "潮汐咖啡館" rather than "Tide Cafe".
         builders.set_places([(l.name, l.name_zh) for l in world.locations.values() if l.name_zh])
         self.scheduler = Scheduler()
@@ -358,6 +377,7 @@ class SimulationEngine:
         self.on_fact: Callable[[dict], None] | None = None            # the fact ledger (agents/facts.py)
         self.on_work: Callable[[dict], None] | None = None            # works (agents/works.py), upserted
         self._finishing: set[str] = set()                             # works whose content is being written
+        self._arriving: set[str] = set()                              # persona generations in flight
         self._reflect_sem = asyncio.Semaphore(REFLECT_MAX_CONCURRENT)
         # Dialogue patient-retry observability (surfaced at /api/usage as proof the
         # retry is doing its job). ``retried`` = conversations that failed the first
@@ -634,6 +654,7 @@ class SimulationEngine:
         self._roll_life_events()
         self._settle_bonds()
         self._settle_works()
+        self._settle_population(week_close, week_rev)
         # Staged life changes take effect now, on the clean day boundary.
         self._apply_pending_transitions()
         # Interludes that have run their course lapse into ordinary days.
@@ -702,6 +723,293 @@ class SimulationEngine:
                 if loc.owner == agent.id and loc.price > 0:
                     loc.closed_on = plan["day"]
             self._publish("action", "skipped_work", actor=agent, location_id=agent.state.location)
+
+    # ---- population: who lives here (agents/population.py) ---------------------
+
+    def refresh_roster(self) -> None:
+        """Everyone who has ever lived here stays a known name (and gender)."""
+        people = list(self.world.agents.values()) + list(self.world.gone.values())
+        builders.set_roster([(a.id.capitalize(), a.name, a.profile.gender) for a in people])
+
+    def _population_fact(self, kind: str, agent_id: str, text: str, source: str, other: str = "",
+                         meta: dict | None = None) -> None:
+        self.record_fact(facts_mod.make(kind, agent_id, text, self.now, other=other, source=source, meta=meta))
+
+    def _end_wishes_toward(self, gone_id: str) -> None:
+        for owner, wish in population_mod.orphaned_wishes(self.world, gone_id):
+            self._close_wish(owner, wish, "failed", texts.T("wish_target_gone"))
+
+    def _rehouse_shops_of(self, owner_id: str) -> None:
+        """A shop whose keeper is gone: someone in town who can cook takes it over,
+        or it stands empty (a newcomer may open their own there)."""
+        for shop in population_mod.shops(self.world):
+            if shop.owner != owner_id:
+                continue
+            population_mod.vacate(self.world, shop, self.now, jobless=False)
+            heir = population_mod.takeover_candidate(self.world, shop)
+            if heir is None:
+                self._publish("system", "shop_closed", location_id=shop.id, detail="owner gone")
+                continue
+            self._take_shop(heir, shop)
+
+    def _take_shop(self, agent: Agent, shop, opened: bool = False, name_zh: str = "") -> None:
+        if not opened:
+            population_mod.take_shop(self.world, agent, shop, name_zh)
+        agent.memory.add(MemoryItem(minute=self.now, importance=9, kind="biography", tags=[f"loc:{shop.id}"],
+                                    text=texts.T("shop_taken_self", loc=shop.id)))
+        verb = "shop_opened" if opened else "shop_taken"
+        self._publish("system", verb, actor=agent, location_id=shop.id)
+        self._population_fact(verb, agent.id, texts.T(f"fact_{verb}", loc=shop.id),
+                              f"{verb}:{shop.id}:{self.now // DAY_MIN}")
+
+    def _leave_town(self, agent: Agent, reasons: list) -> None:
+        close = population_mod.close_ones(self.world, agent)
+        agent.memory.add(MemoryItem(minute=self.now, importance=9, kind="biography", text=texts.T("left_self")))
+        loc = agent.state.location
+        population_mod.depart(self.world, agent, "away", self.now)
+        for o in close:
+            o.memory.add(MemoryItem(minute=self.now, importance=6, kind="observation",
+                                    text=texts.T("left_close", who=agent.id)))
+            mood_mod.nudge(o, -pacing.LEAVING_MOOD, texts.T("note_left", who=agent.id))
+        self._publish("system", "town_left", actor=agent, location_id=loc, detail=",".join(reasons))
+        self._population_fact("moved_out", agent.id, texts.T("fact_left"), f"left:{self.now // DAY_MIN}",
+                              meta={"reasons": list(reasons)})
+        self._end_wishes_toward(agent.id)
+        self._rehouse_shops_of(agent.id)
+        self._event_snapshot("town_left")
+
+    def _return_to_town(self, agent: Agent) -> None:
+        population_mod.come_back(self.world, agent, self.now)
+        self.scheduler.schedule(agent.id, self.now)
+        self._last_decision_at[agent.id] = self.now - 1
+        agent.memory.add(MemoryItem(minute=self.now, importance=8, kind="biography", text=texts.T("back_self")))
+        for o in population_mod.close_ones(self.world, agent):
+            o.memory.add(MemoryItem(minute=self.now, importance=5, kind="observation",
+                                    text=texts.T("back_close", who=agent.id)))
+        self._publish("system", "town_returned", actor=agent, location_id=agent.state.location)
+        self._population_fact("moved_in", agent.id, texts.T("fact_back"), f"back:{self.now // DAY_MIN}")
+        self._event_snapshot("town_returned")
+
+    def _die(self, agent: Agent, cause: str) -> None:
+        """A death, by rule (age or a serious illness). The dead stay on the record
+        and on the roster; the close ones mourn -- each with a memory of their own."""
+        mourners = population_mod.close_ones(self.world, agent, pacing.CLOSE_FRIENDSHIP - 10)
+        partners = {o.id for o in mourners if o.rel(agent.id).romance_stage in ("dating", "partners")}
+        loc = agent.state.location
+        agent.state.death_cause = cause
+        population_mod.depart(self.world, agent, "dead", self.now)
+        day = self.now // DAY_MIN + 1
+        self._publish("system", "died", actor=agent, location_id=loc, detail=cause)
+        self._population_fact("death", agent.id, texts.T(f"fact_died_{cause}"), "death", meta={"cause": cause})
+        for o in self.world.agents.values():
+            if o in mourners:
+                closeness = 1.0 if o.id in partners else o.rel(agent.id).friendship / 100.0
+                o.state.mourning = {"for": agent.id, "until": day + pacing.MOURNING_DAYS,
+                                    "home_until": day + pacing.MOURNING_HOME_DAYS}
+                mood_mod.nudge(o, -pacing.MOURNING_MOOD * max(0.5, closeness), texts.T("note_mourning", who=agent.id))
+                self._population_fact("death", o.id, texts.T("fact_lost", other=agent.id),
+                                      f"lost:{agent.id}", other=agent.id)
+                self._spawn(self._mourning_task(o, agent, cause))
+            elif agent.id in o.relationships:
+                o.memory.add(MemoryItem(minute=self.now, importance=5, kind="observation",
+                                        text=texts.T("death_heard", who=agent.id)))
+        self._end_wishes_toward(agent.id)
+        self._rehouse_shops_of(agent.id)
+        self._event_snapshot("died")
+
+    async def _mourning_task(self, mourner: Agent, dead: Agent, cause: str) -> None:
+        try:
+            text = await self.decisions.write_mourning(mourner, self.world, dead, cause, self.now)
+        except builders.RosterNotLoadedError:
+            raise
+        except Exception as err:      # the plain, rule-built memory: a death does not wait on a model
+            print(f"[mourning] {mourner.id}: no acceptable memory ({err!r}) -- the plain one is kept", flush=True)
+            text = texts.T("death_mourn_self", who=dead.id)
+        mourner.memory.add(MemoryItem(minute=self.now, importance=9, kind="biography",
+                                      tags=[dead.id, dead.name, "death"], text=text))
+
+    async def _arrival_task(self, child_of: tuple = ()) -> None:
+        """Someone new: one generated persona, admitted by the rules, installed at
+        once -- on the roster before anything else can mention them."""
+        key = "child:" + ":".join(child_of) if child_of else "newcomer"
+        try:
+            clean = await self.decisions.generate_persona(self.world, self.now, bool(child_of), child_of)
+        except builders.RosterNotLoadedError:
+            raise
+        except Exception as err:
+            print(f"[persona] no one arrives ({err!r})", flush=True)
+            clean = None
+        finally:
+            self._arriving.discard(key)
+        parents = [self.world.agents.get(p) for p in child_of]
+        if clean is None or any(p is None for p in parents):
+            return
+        vacancy = (population_mod.vacancies(self.world) or [None])[0] if clean["occupation"] == "shop_owner" else None
+        agent = population_mod.make_resident(self.world, clean, self.now,
+                                             home=parents[0].home if parents else "", guardians=child_of)
+        builders.add_to_roster(agent.id.capitalize(), agent.name, agent.profile.gender)
+        self.scheduler.schedule(agent.id, self.now)
+        self._last_decision_at[agent.id] = self.now - 1
+        day = self.now // DAY_MIN
+        if parents:
+            a, b = parents
+            agent.memory.add(MemoryItem(minute=self.now, importance=9, kind="biography",
+                                        text=texts.T("child_arrived_self", a=a.id, b=b.id)))
+            for me, other in ((a, b), (b, a)):
+                me.state.last_child_day = day + 1
+                me.memory.add(MemoryItem(minute=self.now, importance=9, kind="biography", tags=[agent.id, agent.name],
+                                         text=texts.T("child_adopted_self", who=agent.id)))
+                mood_mod.nudge(me, pacing.NEWLIFE_MOOD, texts.T("note_newlife"))
+                self._population_fact("new_life", me.id, texts.T("fact_child_adopted", child=agent.id, other=other.id),
+                                      f"adopted:{agent.id}", other=other.id)
+            self._publish("system", "child_adopted", actor=a, target=b, location_id=agent.home, text=agent.name,
+                          obj={"child": agent.id})
+            self._population_fact("new_life", agent.id, texts.T("fact_adopted_by", a=a.id, b=b.id),
+                                  f"adopted:{agent.id}")
+        else:
+            for o in self.world.agents.values():
+                if o.id != agent.id and o.home == agent.home:
+                    o.memory.add(MemoryItem(minute=self.now, importance=4, kind="observation",
+                                            text=texts.T("arrived_seen", who=agent.id)))
+            self._publish("system", "town_arrived", actor=agent, location_id=agent.home,
+                          detail=agent.profile.occupation, obj={"resident": agent.id})
+            self._population_fact("moved_in", agent.id, texts.T("fact_arrived"), "arrived")
+            if vacancy is not None and vacancy.owner == agent.id:
+                self._take_shop(agent, vacancy, opened=True)
+        self._event_snapshot("town_arrived")
+
+    def _settle_population(self, week_close: bool, week_rev: dict) -> None:
+        """The day's turn for who lives here. Illness runs and ends; age and serious
+        illness may end a life; someone with little holding them here may leave; on
+        the weekly close the shops' books may shut one, someone who left may come
+        back, someone new may arrive, and partners may become parents."""
+        day = self.now // DAY_MIN + 1
+        seed = self.run_seed
+        if day % 365 == 0:
+            for a in list(self.world.agents.values()):
+                a.profile.age += 1
+        # -- illness: its course, then who falls ill today
+        for a in list(self.world.agents.values()):
+            st = a.state
+            if st.ill:
+                if not population_mod.sick_day(self.world, a):
+                    continue
+                ill, st.ill = st.ill, {}
+                if ill["serious"] and actions_mod._roll("ill-death", seed, a.id, day) < \
+                        population_mod.illness_death_chance(a.profile.age):
+                    self._die(a, "illness")
+                    continue
+                a.memory.add(MemoryItem(minute=self.now, importance=5, kind="reflection",
+                                        text=texts.T("recovered_self")))
+                self._publish("system", "recovered", actor=a, location_id=a.state.location,
+                              detail="seen by a doctor" if ill.get("seen") else "")
+                self._population_fact("illness", a.id, texts.T("fact_recovered"), f"recovered:{ill['since']}")
+            elif actions_mod._roll("ill", seed, a.id, day) < population_mod.illness_chance(a.profile.age):
+                ill = population_mod.fall_ill(a, day, seed)
+                a.memory.add(MemoryItem(minute=self.now, importance=6 if ill["serious"] else 4, kind="reflection",
+                                        text=texts.T("ill_serious_self" if ill["serious"] else "ill_self")))
+                self._publish("system", "fell_ill", actor=a, location_id=a.home,
+                              detail="serious" if ill["serious"] else "")
+                self._population_fact("illness", a.id,
+                                      texts.T("fact_ill_serious" if ill["serious"] else "fact_ill"), f"ill:{day}")
+        # -- mourning and broken nights run their course
+        for a in self.world.agents.values():
+            st = a.state
+            if st.mourning:
+                if day > int(st.mourning.get("until", 0)):
+                    st.mourning = {}
+                else:
+                    mood_mod.nudge(a, -pacing.MOURNING_DAILY_MOOD, texts.T("note_mourning", who=st.mourning["for"]))
+            if st.newborn_until and day <= st.newborn_until:
+                st.energy = max(10, int(st.energy) - pacing.NEWBORN_ENERGY)
+        # -- age
+        for a in list(self.world.agents.values()):
+            if actions_mod._roll("age-death", seed, a.id, day) < population_mod.age_death_chance(a.profile.age):
+                self._die(a, "age")
+        # -- leaving
+        for a in population_mod.adults(self.world):
+            if a.state.ill or a.id not in self.world.agents:
+                continue
+            reasons = population_mod.leave_reasons(a, self.world, self.now)
+            if reasons and actions_mod._roll("leave", seed, a.id, day) < population_mod.leave_chance(reasons):
+                self._leave_town(a, reasons)
+        if not week_close:
+            return
+        week = day // 7
+        # -- the shops' books
+        closing, let_go = population_mod.book_week(self.world, week_rev)
+        for a in let_go:                 # the shop cannot carry their wage: let go before it closes
+            shop = next((s for s in population_mod.shops(self.world) if s.owner == a.state.employer), None)
+            population_mod.lay_off(a, self.now)
+            a.memory.add(MemoryItem(minute=self.now, importance=8, kind="biography",
+                                    text=texts.T("laid_off_self", loc=shop.id if shop else "")))
+            self._publish("system", "laid_off", actor=a, location_id=shop.id if shop else "")
+            self._population_fact("transition", a.id, texts.T("fact_laid_off", loc=shop.id if shop else ""),
+                                  f"laid_off:{day}")
+        for shop in closing:
+            owner = self.world.agents.get(shop.owner)
+            staff = [a for a in self.world.agents.values() if a.state.employer == shop.owner]
+            population_mod.vacate(self.world, shop, self.now)
+            if owner is not None:
+                owner.memory.add(MemoryItem(minute=self.now, importance=9, kind="biography", tags=[f"loc:{shop.id}"],
+                                            text=texts.T("shop_closed_self", loc=shop.id)))
+                self._population_fact("shop_closed", owner.id, texts.T("fact_shop_closed", loc=shop.id),
+                                      f"shop_closed:{shop.id}:{day}")
+            for a in staff:
+                a.memory.add(MemoryItem(minute=self.now, importance=7, kind="reflection",
+                                        text=texts.T("job_lost_self", loc=shop.id)))
+            self._publish("system", "shop_closed", actor=owner, location_id=shop.id, detail="losses")
+        # -- an empty shop may be taken up by someone in town who can run it
+        for shop in population_mod.vacancies(self.world):
+            heir = population_mod.takeover_candidate(self.world, shop)
+            if heir is not None and heir.profile.occupation.lower() == "job seeker":
+                self._take_shop(heir, shop)
+        # -- someone who left may come back
+        for a in list(self.world.gone.values()):
+            if a.state.status == "away" and actions_mod._roll("return", seed, a.id, week) < pacing.MOVE_BACK_WEEKLY_P:
+                self._return_to_town(a)
+        # -- someone new may arrive: room in town, or a shop standing empty
+        room = len(population_mod.adults(self.world)) < pacing.TOWN_SIZE or bool(population_mod.vacancies(self.world))
+        if room and "newcomer" not in self._arriving \
+                and actions_mod._roll("arrive", seed, week) < pacing.MOVE_IN_WEEKLY_P:
+            self._arriving.add("newcomer")
+            self._spawn(self._arrival_task())
+        # -- partners may become parents: each one's own willingness, then the dice
+        for a, b in population_mod.couples(self.world, self.now):
+            if any(day - x.state.last_child_day < pacing.NEWLIFE_GAP_DAYS for x in (a, b) if x.state.last_child_day):
+                continue
+            period = day // 30
+            if not (population_mod.willing(a, seed, period) and population_mod.willing(b, seed, period)):
+                continue
+            if actions_mod._roll("newlife", seed, a.id, b.id, week) >= pacing.NEWLIFE_WEEKLY_P:
+                continue
+            if population_mod.can_bear(a, b):
+                self._birth(a, b)
+            elif f"child:{a.id}:{b.id}" not in self._arriving:
+                self._arriving.add(f"child:{a.id}:{b.id}")
+                self._spawn(self._arrival_task((a.id, b.id)))
+
+    def _birth(self, a: Agent, b: Agent) -> None:
+        """A birth: the newborn is registered as family (not a resident who acts),
+        named by rule from a fixed list, and the parents' days change."""
+        day = self.now // DAY_MIN + 1
+        taken = population_mod.taken_names(self.world)
+        gender = "female" if actions_mod._roll("baby-gender", self.run_seed, a.id, b.id, day) < 0.5 else "male"
+        pool = [n for n in population_mod.BABY_NAMES[gender] if n not in taken]
+        if not pool:
+            return
+        name = pool[int(actions_mod._roll("baby-name", self.run_seed, a.id, b.id, day) * len(pool))]
+        self.world.family.append({"name": name, "gender": gender, "born_day": day, "parents": [a.id, b.id]})
+        for me, other in ((a, b), (b, a)):
+            me.state.last_child_day, me.state.newborn_until = day, day + pacing.NEWBORN_DAYS
+            me.memory.add(MemoryItem(minute=self.now, importance=10, kind="biography", tags=["family", name],
+                                     text=texts.T("child_born_self", name=name)))
+            mood_mod.nudge(me, pacing.NEWLIFE_MOOD, texts.T("note_newlife"))
+            self._population_fact("new_life", me.id, texts.T("fact_child_born", other=other.id, name=name),
+                                  f"born:{name}", other=other.id)
+        self._publish("system", "child_born", actor=a, target=b, location_id=a.home, text=name,
+                      obj={"name": name, "gender": gender})
+        self._event_snapshot("child_born")
 
     # ---- works: making, finishing, what comes of it (agents/works.py) ----------
 
@@ -1044,7 +1352,9 @@ class SimulationEngine:
         self.now = max(self.now, item.minute)
         self._settle_days_through()   # pay wages + close the cafe's books at each midnight
         self.expire_world_effects()   # end rain/festival whose window has closed
-        agent = self.world.agents[item.agent_id]
+        agent = self.world.agents.get(item.agent_id)
+        if agent is None:                # moved away or died since this was scheduled
+            return
 
         # Locked mid-conversation (its dialogue is generating in the background):
         # keep the participant frozen -- reschedule shortly and skip. These small

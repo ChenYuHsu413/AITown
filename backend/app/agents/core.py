@@ -57,6 +57,17 @@ class AgentState:
     last_meal_slot: int = -1                # (day, eat-slot) already paid for -- stops double-charging
     seen_landmark_progress: dict[str, float] = field(default_factory=dict)  # landmark_id -> progress last noticed
     seen_objects: list[str] = field(default_factory=list)   # public object ids already taken in (one roll each)
+    # population (agents/population.py)
+    away_since: int = 0                     # sim day they left town or died (status away | dead)
+    death_cause: str = ""                   # "age" | "illness"
+    jobless_since: int = 0                  # sim day they lost their work (0 = not out of work)
+    ill: dict = field(default_factory=dict)            # {"since", "left", "serious", "seen"} while ill
+    mourning: dict = field(default_factory=dict)       # {"for", "until", "home_until"} while mourning
+    arrived_day: int = 0                    # sim day a newcomer moved in (0 = here from the start)
+    self_description: str = ""              # a newcomer's own line about themself (their card until a chapter has one)
+    guardians: list[str] = field(default_factory=list)  # a child's parents
+    newborn_until: int = 0                  # sim day a new parent's broken nights end
+    last_child_day: int = 0                 # sim day this resident last became a parent
     skills: dict[str, float] = field(default_factory=dict)      # skill -> level (agents/works.py), 0..SKILL_MAX
     lessons: dict[str, dict] = field(default_factory=dict)       # skill -> {"from", "n", "day"}: lessons so far
     object_seen_at: dict[str, int] = field(default_factory=dict)   # object id -> sim minute first come across

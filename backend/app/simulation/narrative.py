@@ -40,6 +40,8 @@ MAJOR = frozenset({
     "transition",
     "moved_in", "broke_up", "estranged", "reconciled",
     "work_done",
+    "town_arrived", "town_left", "town_returned", "died", "shop_closed", "shop_taken", "shop_opened",
+    "child_born", "child_adopted", "laid_off",
 })
 # notable: a setback, a relationship changing stage, a secret told, a first
 # conversation -- plus the two world-sized beats the spec's list leaves unnamed (a
@@ -48,6 +50,7 @@ MAJOR = frozenset({
 NOTABLE = frozenset({
     "wish_frustrated",
     "milestone", "jealous", "moved_apart", "reconcile_failed",
+    "fell_ill", "recovered",
     "work_started", "work_failed", "work_sold", "work_gifted", "menu_added", "skill_up",
     "collab_joined", "collab_declined",
     "confide", "leak",
@@ -105,6 +108,18 @@ _PHRASES: dict[str, tuple[str, str]] = {
     "promise_missed": ("{a} and {b} had promised to meet, but it never happened", "{a}和{b}說好的見面落空了"),
     "skipped_work": ("{a} didn't go to work", "{a}今天沒去上班"),
     "made_object": ("{a} left something at {loc} for the town to see", "{a}在{loc}留下了一樣東西"),
+    "town_arrived": ("{a} moved to town", "{a}搬來了小鎮"),
+    "town_left": ("{a} moved away from town", "{a}搬離了小鎮"),
+    "town_returned": ("{a} came back to town", "{a}回到了小鎮"),
+    "fell_ill": ("{a} fell ill", "{a}病了"),
+    "recovered": ("{a} is well again", "{a}的病好了"),
+    "died": ("{a} died", "{a}過世了"),
+    "shop_closed": ("{loc} closed its doors", "{loc}歇業了"),
+    "laid_off": ("{a} was let go from {loc}", "{a}被{loc}請走了"),
+    "shop_taken": ("{a} took over {loc}", "{a}接手了{loc}"),
+    "shop_opened": ("{a} opened a shop at {loc}", "{a}在{loc}開了自己的店"),
+    "child_born": ("{a} and {b} had a baby", "{a}和{b}有了孩子"),
+    "child_adopted": ("{a} and {b} adopted a child", "{a}和{b}收養了一個孩子"),
     "work_started": ("{a} started making something at {loc}", "{a}在{loc}開始動手做一樣東西"),
     "work_done": ("{a} finished something they had been making at {loc}", "{a}在{loc}把手上的作品做完了"),
     "work_failed": ("something {a} was making came to nothing", "{a}在做的東西沒有做成"),

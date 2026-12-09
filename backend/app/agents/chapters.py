@@ -241,6 +241,8 @@ def narrative(agent: "Agent") -> str:
     (None) chapter reads as ordinary days."""
     if agent.chapter is not None and agent.chapter.narrative:
         return agent.chapter.narrative
+    if getattr(agent.state, "self_description", ""):      # a newcomer's own line, until a chapter has one
+        return agent.state.self_description
     return make_ordinary(agent, 1).narrative
 
 

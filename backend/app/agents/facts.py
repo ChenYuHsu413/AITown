@@ -33,7 +33,7 @@ KINDS = (
     "work_completed", "work_failed", "work_sold", "work_gifted", "shop_menu", "skill_learned",
     "relationship", "cohabit", "transition",
     "moved_in", "moved_out", "illness", "death", "new_life",
-    "shop_opened", "shop_closed", "shop_changed_hands",
+    "shop_opened", "shop_closed", "shop_taken",
 )
 
 # An event that is itself a fact: verb -> (kind, the actor's sentence, the target's).
