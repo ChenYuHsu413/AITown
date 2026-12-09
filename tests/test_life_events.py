@@ -122,6 +122,19 @@ class Confession(unittest.TestCase):
         fond(self.b, self.world.agents["oula"], stage="dating")                  # already with someone
         self.assertFalse(d._heart_scene(self.a, self.b)["accepted"])
 
+    def test_the_one_sent_to_confess_is_not_told_they_are_not_ready(self):
+        d = self.engine.decisions
+        fond(self.a, self.b)
+        self.a.rel("azong").romance_stage = self.b.rel("jiji").romance_stage = "crushing"
+        self.a.state.pending_confession = "azong"
+        self.a.state.location = self.b.state.location = "cafe"
+        plan = asyncio.run(d.start_conversation(self.a, self.b, self.world, NOW))
+        mine, theirs = plan.preview("jiji"), plan.preview("azong")
+        self.assertIn("decided this is the moment to tell", mine)
+        self.assertNotIn("not ready to say them out loud", mine)                  # the two lines must agree
+        self.assertIn("not ready to say them out loud", theirs)                   # the other's crush stays private
+        self.assertNotIn("decided this is the moment", theirs)
+
     def test_yes_makes_them_a_couple_and_writes_both_life_stories(self):
         d = self.engine.decisions
         fond(self.a, self.b)

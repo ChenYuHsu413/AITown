@@ -2123,6 +2123,12 @@ class DecisionEngine:
             b.id: self._speaker_ctx(b, a, world, now, _resolve_mems(b_mem, world, now), b_imp, b_intents,
                                     b_role, scene, (confide_rev or {}).get("secret_id", "")),
         }
+        # The one the rule sent to confess today is not "not ready to say it": the intent
+        # line tells them this is the moment, and the two lines must not disagree.
+        if confession is not None and confession.get("kind") == "confess":
+            mine = ctx[confession["from"]]
+            if mine["romance"] == self._ROMANCE_PHRASE["crushing"]:
+                mine["romance"] = self._ROMANCE_CONFESSING
         tense = intimate or self._tense_pair(a, b)
         min_turns = pacing.DIALOGUE_INTIMATE_MIN_TURNS if intimate else 2
         # Count the conversation against the daily budget at initiation (serialized
@@ -2183,6 +2189,7 @@ class DecisionEngine:
                                    "and you are not ready to say them out loud",
                        "dating": "you two are dating", "partners": "you two are partners",
                        "ended": "you two used to be a couple; it is over"}
+    _ROMANCE_CONFESSING = "you have feelings for them that you have not told them yet"
 
     def _speaker_ctx(self, me: Agent, other: Agent, world: World, now: int, mems: list,
                      impression: str | None, intents: list, role: str, scene: dict,
