@@ -65,13 +65,19 @@ class EnsureDb(unittest.TestCase):
         self.assertIn("cannot reach the database db.example.com/town", out)
 
     def test_the_local_container_is_still_brought_up_through_docker(self):
-        for kind in ("local 127.0.0.1:5433/aitown\n", "unset\n"):
-            r = Runner(kind)
-            ok, _ = self.ensure(r)
-            self.assertTrue(ok)
-            verbs = [c[1] for c in r.docker_calls()]
-            self.assertEqual(verbs, ["version", "ps", "exec"])        # running already: no `docker start`
-            self.assertIn("pg_isready", r.docker_calls()[-1])
+        r = Runner("local 127.0.0.1:5433/aitown\n")
+        ok, _ = self.ensure(r)
+        self.assertTrue(ok)
+        verbs = [c[1] for c in r.docker_calls()]
+        self.assertEqual(verbs, ["version", "ps", "exec"])        # running already: no `docker start`
+        self.assertIn("pg_isready", r.docker_calls()[-1])
+
+    def test_no_database_configured_says_so_and_never_reaches_docker(self):
+        r = Runner("unset\n")
+        ok, out = self.ensure(r)
+        self.assertFalse(ok)
+        self.assertEqual(r.docker_calls(), [])
+        self.assertIn("no database configured", out)
 
 
 class StopSnapshotCheck(unittest.TestCase):

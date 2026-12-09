@@ -14,7 +14,7 @@ stop:  the standard shutdown -- pause (freeze the clock), wait until no backgrou
 Which database is AI_TOWN_DB_URL's business (the real environment first, then .env):
 the local aitown-pg container (loopback, port 5433) is started through Docker as
 always; any other database is only checked for a connection, and Docker is not
-needed at all. Database questions go to scripts/db_check.py in a subprocess.
+needed at all; with no AI_TOWN_DB_URL at all, start says so and stops there. Database questions go to scripts/db_check.py in a subprocess.
 
 Standard library only. Prints no secrets: the server reads its own .env.
 """
@@ -68,6 +68,9 @@ def _db(cmd: str) -> subprocess.CompletedProcess:
 
 def ensure_db() -> bool:
     kind, _, where = _db("kind").stdout.strip().partition(" ")
+    if kind == "unset":
+        print("no database configured -- AI_TOWN_DB_URL is not set (environment or .env).")
+        return False
     if kind == "remote":
         r = _db("ping")
         if r.returncode != 0:

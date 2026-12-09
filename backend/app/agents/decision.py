@@ -1548,7 +1548,7 @@ class DecisionEngine:
                 res = await self.router.generate(
                     task="wish_generation",
                     messages=builders.wish_generation_prompt(agent, material, rejection),
-                    agent_id=agent.id, sim_minute=day * 24 * 60,
+                    agent_id=agent.id, sim_minute=at,
                     schema={"type": "object"}, max_tokens=800 if builders.lang_is_zh() else 500,
                     validate=lambda r: (_note_zh_gate(_wish_text_zh_ok(r.parsed))
                                         and _note_gender_gate(_wish_text_gender_ok(r.parsed))),
