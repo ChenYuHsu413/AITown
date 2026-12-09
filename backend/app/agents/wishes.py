@@ -71,8 +71,15 @@ REQUIREMENTS_MAX = 8
 #
 # The four state-derived kinds are sampled at the daily settlement; the values
 # themselves are moved only by the ordinary conversation / economy systems.
-EVENT_KINDS = ("location_visits", "action_count", "talk_count", "meetups_kept", "event_witnessed")
-STATE_KINDS = ("friendship", "trust", "money_gain")
+#   work_made        work category|""  Event(verb="work_done") the owner is an author of
+#   work_together    agent id          Event(verb="work_done") both are authors of
+#   skill_level      skill             daily read of the owner's skill level (agents/works.py)
+EVENT_KINDS = ("location_visits", "action_count", "talk_count", "meetups_kept", "event_witnessed",
+               "work_made", "work_together")
+STATE_KINDS = ("friendship", "trust", "money_gain", "skill_level")
+# Pursued through the morning plan's project (hours of making), never by the drive:
+# they are the resident's to act on, but no single discretionary slot advances them.
+PLAN_KINDS = ("work_made", "work_together", "skill_level")
 REQUIREMENT_KINDS = EVENT_KINDS + STATE_KINDS
 # Always passive: the resident cannot act on it, it merely happens to them.
 # ``money_gain`` is passive *conditionally* -- see requirement_actionable: a wage
@@ -385,6 +392,24 @@ def requirement_feasible(agent: "Agent", world: "World", req: Requirement) -> tu
         if req.target == "work" and not work_locations(agent, world):
             return False, "no work entry in the routine points at a valid location"
         return True, ""
+    if req.kind == "work_made":
+        from . import works as works_mod
+        if req.target and req.target not in works_mod.CATEGORIES:
+            return False, f"work_made target must be one of {list(works_mod.CATEGORIES)} (or empty)"
+        return True, ""
+    if req.kind == "work_together":
+        if req.target not in world.agents:
+            return False, f"unknown resident '{req.target}'"
+        if req.target == agent.id:
+            return False, "a work made together needs someone else"
+        return True, ""
+    if req.kind == "skill_level":
+        from . import works as works_mod
+        if req.target not in works_mod.SKILLS:
+            return False, f"skill_level target must be one of {list(works_mod.SKILLS)}"
+        if not 1 <= req.threshold <= pacing.SKILL_MAX:
+            return False, f"skill_level threshold must be 1..{pacing.SKILL_MAX}"
+        return True, ""
     if req.kind == "event_witnessed":
         return True, ""                     # valid, but passive -- see validate_seed
     return False, f"unknown requirement kind '{req.kind}'"
@@ -401,7 +426,7 @@ def canonical_target(kind: str, raw_target: str, agent: "Agent", world: "World")
     t = (raw_target or "").strip()
     if not t:
         return t
-    if kind in ("talk_count", "meetups_kept", "friendship", "trust"):
+    if kind in ("talk_count", "meetups_kept", "friendship", "trust", "work_together"):
         pool = world.agents
     elif kind == "location_visits":
         pool = world.locations
@@ -480,6 +505,8 @@ def validate_seed(raw: object, agent: "Agent", world: "World", day: int) -> tupl
                     problems.append(f"requirement[{i}] ({r.kind}): threshold above the 0-100 scale")
             elif r.kind == "money_gain":
                 r.baseline, r.progress = float(agent.state.money), 0.0
+            elif r.kind == "skill_level":
+                r.baseline = r.progress = float(int(agent.state.skills.get(r.target, 0.0)))
             else:
                 r.baseline = r.progress = 0.0
             if r.completed:
@@ -553,6 +580,11 @@ def update_from_event(wish: "Wish", agent: "Agent", ev) -> bool:
                 and agent.id in (ev.actor, ev.target)
                 and (not r.target or r.target in (ev.actor, ev.target)))
             or (r.kind == "event_witnessed" and ev.verb == r.target)
+            or (r.kind == "work_made" and ev.verb == "work_done"
+                and agent.id in ((ev.obj or {}).get("authors") or [])
+                and r.target in ("", (ev.obj or {}).get("category")))
+            or (r.kind == "work_together" and ev.verb == "work_done"
+                and {agent.id, r.target} <= set((ev.obj or {}).get("authors") or []))
         )
         if hit:
             r.progress += 1
@@ -574,6 +606,8 @@ def update_from_state(wish: "Wish", agent: "Agent") -> bool:
             r.progress = float(getattr(agent.rel(r.target), r.kind))
         elif r.kind == "money_gain":
             r.progress = max(0.0, float(agent.state.money) - r.baseline)
+        elif r.kind == "skill_level":
+            r.progress = float(int(agent.state.skills.get(r.target, 0.0)))
         changed |= r.progress != before
     return changed
 
@@ -704,6 +738,7 @@ def next_directive(agent: "Agent", world: "World", now: int, routine_action: str
         # passive one can never be the reason a day is recorded as blocked.
         candidates = [(i, r) for i, r in enumerate(wish.requirements)
                       if not r.completed and requirement_actionable(agent, world, r)
+                      and r.kind not in PLAN_KINDS
                       and st["attempt_days"].get(str(i)) != day]
         if not candidates:
             continue
@@ -914,6 +949,8 @@ def routine_supplies(agent: "Agent", world: "World", req: Requirement) -> bool:
     if req.kind in ("talk_count", "friendship", "trust", "meetups_kept"):
         other = world.agents.get(req.target)
         return other is None or routine_overlap(agent, other)
+    if req.kind in PLAN_KINDS:
+        return False                         # nobody's timetable makes a thing by itself
     # work / rest / idle / money are what the timetable is made of; they can never
     # be the thing that makes a wish a departure (spec C2).
     return True
@@ -1066,6 +1103,7 @@ def generation_material(agent: "Agent", world: "World", day: int, residue: str =
     rules. Biography first: those lines are the sediment of the life so far, and they
     are what makes one chapter follow from another instead of restarting."""
     from . import facts as facts_mod
+    from . import works as works_mod
     from .actions import object_phrase as _object_phrase
     biography = [{"id": memory_id(agent.id, m), "text": m.text}
                  for m in agent.memory.items if m.kind == "biography"]
@@ -1107,6 +1145,9 @@ def generation_material(agent: "Agent", world: "World", day: int, residue: str =
         # What is already on the record for this life (agents/facts.py): a new wish is
         # measured against it.
         "facts": facts_mod.for_prompt(world, agent.id),
+        "skills": works_mod.skills_line(agent),
+        "project": (works_mod.progress_line(works_mod.current(world, agent.id))
+                    if works_mod.current(world, agent.id) else ""),
         "recent_completed": [{"title": w.title, "ended_on": w.ended_on}
                              for w in recent_wishes(agent, day) if w.status == "completed"],
         "personality": dict(agent.profile.personality),

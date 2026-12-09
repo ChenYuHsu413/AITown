@@ -271,6 +271,46 @@ _CATALOGUE: dict[str, tuple[str, str]] = {
     "fact_redo_reject": ("this only repeats something already done (Day {day}: {text}). A new wish has to be "
                          "the next step after it, not the same thing again",
                          "這只是把已經做到的事再做一次(第{day}天:{text})。新的願望必須是它之後的下一步,不是重做"),
+    # works, making and skill (agents/works.py)
+    "work_progress": ("\"{name}\" ({category}), at {{loc:{loc}}}, about {pct}% made",
+                      "「{name}」({category}),在{{loc:{loc}}}做,大約做了{pct}%"),
+    "skill_level": ("level {n}", "{n}級"),
+    "work_started_self": ("I started making \"{name}\" at {{loc:{loc}}}.", "我在{{loc:{loc}}}開始做「{name}」了。"),
+    "work_nostart_money": ("I wanted to start making \"{name}\", but I could not afford the materials.",
+                           "我想開始做「{name}」,可是買不起材料,沒做成。"),
+    "work_nostart_place": ("I wanted to start making \"{name}\", but there was nowhere I could make it.",
+                           "我想開始做「{name}」,可是沒有能做的地方,沒做成。"),
+    "work_done_self": ("I finished \"{name}\" at {{loc:{loc}}}. It is really done.",
+                       "我在{{loc:{loc}}}把「{name}」做完了,真的做出來了。"),
+    "work_done_seen": ("{{agent:{who}}} finished \"{name}\" at {{loc:{loc}}}; I was there.",
+                       "{{agent:{who}}}在{{loc:{loc}}}把「{name}」做完了,我在場。"),
+    "work_failed_self": ("I put the hours into \"{name}\" and it did not come out. It failed.",
+                         "我花了那麼多時間做「{name}」,結果沒做成,失敗了。"),
+    "work_derelict_self": ("I left \"{name}\" untouched for so long that it has gone to waste.",
+                           "「{name}」被我擱著太久沒碰,荒廢掉了。"),
+    "work_gift_got": ("{{agent:{who}}} made \"{name}\" and gave it to me.", "{{agent:{who}}}做了「{name}」送給我。"),
+    "work_sold_self": ("{{agent:{who}}} bought \"{name}\", the thing I made.", "{{agent:{who}}}買下了我做的「{name}」。"),
+    "work_bought_self": ("I bought \"{name}\", which {{agent:{who}}} made.", "我買下了{{agent:{who}}}做的「{name}」。"),
+    "note_art": ("\"{name}\" is here to look at", "這裡擺著「{name}」,看了心情好一點"),
+    "skill_taught_self": ("After several sessions with {{agent:{who}}}, I have really got better at {skill}.",
+                          "跟{{agent:{who}}}學了好幾次,我的{skill}真的進步了。"),
+    "collab_joined_lead": ("{{agent:{who}}} agreed to make \"{name}\" with me.", "{{agent:{who}}}答應和我一起做「{name}」。"),
+    "collab_joined_other": ("I agreed to make \"{name}\" with {{agent:{who}}}.", "我答應和{{agent:{who}}}一起做「{name}」。"),
+    "collab_declined_lead": ("I asked {{agent:{who}}} to make \"{name}\" with me; it was not a yes.",
+                             "我問{{agent:{who}}}要不要一起做「{name}」,對方沒有答應。"),
+    "collab_declined_other": ("{{agent:{who}}} asked me to make \"{name}\" together; I did not take it up.",
+                              "{{agent:{who}}}問我要不要一起做「{name}」,我沒有答應。"),
+    "fact_work_done": ("finished \"{name}\" ({category}) at {{loc:{loc}}}", "在{{loc:{loc}}}做出了「{name}」({category})"),
+    "fact_work_done_with": ("finished \"{name}\" ({category}) at {{loc:{loc}}}, together with {{agent:{other}}}",
+                            "和{{agent:{other}}}一起在{{loc:{loc}}}做出了「{name}」({category})"),
+    "fact_work_failed": ("tried to make \"{name}\"; it did not come out", "做「{name}」沒有成功"),
+    "fact_work_derelict": ("left \"{name}\" unfinished until it went to waste", "把「{name}」做到一半擱著,荒廢了"),
+    "fact_work_nostart": ("could not start making \"{name}\"", "想做「{name}」,沒能開始"),
+    "fact_skill": ("reached {skill} level {n}", "{skill}到了{n}級"),
+    "fact_skill_taught": ("reached {skill} level {n}, taught by {{agent:{other}}}", "跟{{agent:{other}}}學,{skill}到了{n}級"),
+    "fact_work_sold": ("sold \"{name}\" to {{agent:{other}}}", "把「{name}」賣給了{{agent:{other}}}"),
+    "fact_work_gifted": ("gave \"{name}\" to {{agent:{other}}}", "把「{name}」送給了{{agent:{other}}}"),
+    "fact_menu": ("put \"{name}\" on the menu at {{loc:{loc}}}", "把「{name}」放上了{{loc:{loc}}}的菜單"),
     # relationships break and change (agents/bonds.py)
     "moved_in_self": ("I moved in with {{agent:{other}}} at {{loc:{loc}}}.",
                       "我搬進{{loc:{loc}}},和{{agent:{other}}}住在一起了。"),
@@ -398,6 +438,21 @@ def trait_text(trait: str) -> str:
 
 def landmark_name(lm: dict) -> str:
     return (lm.get("name_zh") or lm.get("name", "")) if zh_native() else lm.get("name", "")
+
+
+_SKILL_ZH = {"cooking": "料理", "coding": "寫程式", "crafting": "手作", "art": "美術", "building": "營造",
+             "writing": "寫作"}
+_CATEGORY_ZH = {"food": "食物", "drink": "飲品", "program": "程式", "tool": "工具", "craft": "手作品",
+                "art": "美術作品", "decoration": "裝飾", "building": "建物", "installation": "裝置",
+                "writing": "文字作品", "other": "其他"}
+
+
+def skill_name(skill: str) -> str:
+    return _SKILL_ZH.get(skill, skill) if zh_native() else skill
+
+
+def category_name(category: str) -> str:
+    return _CATEGORY_ZH.get(category, category) if zh_native() else category
 
 
 def occupation_text(occupation: str) -> str:

@@ -398,11 +398,14 @@ def day_plan_prompt(agent: "Agent", mat: dict) -> list[dict]:
         f"You decide how ONE resident of a small town, {me}, wants to spend today, as they "
         f"wake up. Most days are ordinary and that is fine: if nothing pulls at {me}, say so "
         f"(nothing_special: true) and keep the usual day. When something does -- yesterday, a "
-        f"mood, a wish, a promise, a chapter that has stalled -- let it shape today in a small, "
-        f"concrete way. You decide only {me}'s own day: never what anyone else does or feels, "
-        f"and sleep is not yours to change. Respond ONLY with JSON: "
+        f"mood, a wish, a promise, a chapter that has stalled, a thing they are making -- let it "
+        f"shape today concretely. You decide only {me}'s own day: never what anyone else does or "
+        f"feels, and sleep is not yours to change. Respond ONLY with JSON: "
         '{"intent": "...", "nothing_special": true|false, "skip_work": 0..1, '
         '"slots": [{"from": 14, "to": 16, "place": "<place name>", "doing": "visit|rest|idle|work|eat"}], '
+        '"project": null | {"from": 14, "to": 17, "name": "...", "category": "food|drink|program|tool|craft|'
+        'art|decoration|building|installation|writing|other", "size": "small|medium|large", '
+        '"place": "<place name>", "with": null, "for": null}, '
         '"actions": [{"hour": 15, "place": "<place name>", "what": "...", '
         '"leaves": null | {"kind": "note|notice|craft|repair|gift|other", "item": "...", "words": "..."}, '
         '"cost": 0}]}'
@@ -411,11 +414,28 @@ def day_plan_prompt(agent: "Agent", mat: dict) -> list[dict]:
         "4 hours; [] when nothing changes. \"visit\" means spending time at a place."
         "\n- skip_work: how much they want to skip work today, honestly (0 = not at all). "
         "Only meaningful on a work day."
-        "\n- actions: at most 2 small things they want to DO today, by themselves, beyond where "
-        "they spend time. The kinds of thing a person does: make a small thing; mend, tidy or "
-        "arrange a corner of a place; leave a message or a small gift for someone; get ready "
-        "for something coming up; a small ritual of their own. Choose what fits THIS person "
-        "today -- a written note is one of these, not the default. \"what\" is a short phrase "
+        "\n- project: MAKING something real -- a dish for the menu, a program, a tool, a piece of "
+        "furniture, a painting, something built in a public place. This is how a person's own work "
+        "comes into the world, and it is the way to act on a wish to make or learn something. "
+        "\"from\"/\"to\" are the whole hours they spend on it today (at most "
+        f"{pacing.WORK_SLOT_MAX_HOURS}), at the place where it is made; only hours actually spent "
+        "there count. If a project of theirs is already under way (shown below), give only "
+        "\"from\" and \"to\" to put more time into it -- they cannot start a second one. To start "
+        "a new one, also give: \"name\" (what they call the thing, a short noun phrase, not a "
+        "sentence), \"category\", \"size\" (small: a few days of evenings; medium: a week or so; "
+        "large: several weeks -- bigger costs more in materials and may not come out), and "
+        "\"place\" (a public place, their own home, their own shop or workplace). \"with\" is the "
+        "name of ONE person they would like to ask to make it with them, or null -- asking is all "
+        "they can do; whether that person joins is that person's own decision, made when the two "
+        "next talk. \"for\" is the name of one person it is meant as a gift for, or null. null "
+        "when they are not making anything today; a project nobody puts time into is eventually "
+        "abandoned."
+        "\n- actions: at most 2 other things they want to DO today, by themselves, beyond where "
+        "they spend time and beyond the project -- single acts that take a moment, not making: "
+        "mend, tidy or tend something that is already there; leave a message or a small gift for "
+        "someone; get ready for something coming up; a ritual of their own. Choose what fits THIS "
+        "person today -- a written note is one of these, not the default; anything that takes real "
+        "making belongs in \"project\". \"what\" is a short phrase "
         "of what they do, without the subject. \"leaves\" is what it leaves behind in that "
         "place for others to see, or null: \"kind\" is one of note, notice, craft, repair, "
         "gift, other; \"item\" is the thing itself as a short noun phrase; \"words\" is exactly "
@@ -454,6 +474,16 @@ def day_plan_prompt(agent: "Agent", mat: dict) -> list[dict]:
                      "not redo them):\n" + "\n".join(f"- {x}" for x in mat["facts"]))
     if mat.get("wishes"):
         lines.append("What you want right now:\n" + "\n".join(f"- {w}" for w in mat["wishes"]))
+    if mat.get("project"):
+        lines.append(("Your project under way: " if mat.get("project_mine") else
+                      "A project you joined, under way: ") + mat["project"]
+                     + ". It moves only when you spend hours on it there.")
+    else:
+        c = mat.get("work_cost") or {}
+        lines.append("You are not making anything at the moment. Materials for a new project cost about "
+                     f"{c.get('small', 0)} (small), {c.get('medium', 0)} (medium), {c.get('large', 0)} (large).")
+    if mat.get("skills"):
+        lines.append(f"What you are good at making: {mat['skills']}.")
     if mat.get("chapter"):
         lines.append(mat["chapter"])
     if mat.get("promise"):
@@ -757,7 +787,16 @@ def wish_generation_prompt(agent: "Agent", material: dict, rejection: str = "") 
         "  trust           (target = a resident id) -- reaching a trust level 0-100\n"
         "  action_count    (target = work|rest|idle) -- doing that, N times\n"
         "  money_gain      (no target) -- earning that much more than they have now\n"
+        "  work_made       (target = a work category: food|drink|program|tool|craft|art|decoration|"
+        "building|installation|writing, or \"\" for any) -- finishing a work of their own making, N times\n"
+        "  work_together   (target = a resident id) -- finishing a work made together with that person\n"
+        "  skill_level     (target = cooking|coding|crafting|art|building|writing) -- reaching that "
+        f"skill level, 1-{pacing.SKILL_MAX} (skill grows by finishing works, or by being taught over "
+        "several real meetings by someone better at it)\n"
         "  event_witnessed (target = an event verb) -- PASSIVE, cannot carry a major wish\n"
+        "Wanting to MAKE or LEARN something is as real a wish as wanting to see someone: a dish, a "
+        "program, a tool, a piece of furniture, a painting, something built for the town. Making "
+        "takes days of real hours and may fail; that is what makes it worth wanting.\n"
         "At most 8 requirements, and keep them few and concrete.\n"
         f"A requirement 'target' is an ID, always lower-case, never a display name. "
         f"Resident ids: {people_ids}. Location ids are the ones listed under their week "
@@ -799,10 +838,71 @@ def wish_generation_prompt(agent: "Agent", material: dict, rejection: str = "") 
            + "".join(f"  - {t}\n" for t in material["my_actions"]) if material.get("my_actions") else "")
         + ("Things people have left around town:\n"
            + "".join(f"  - {t}\n" for t in material["town_objects"]) if material.get("town_objects") else "")
+        + (f"What they are good at making: {material['skills']}\n" if material.get("skills") else "")
+        + (f"What they are making now: {material['project']}\n" if material.get("project") else "")
         + f"They may propose a wish of scale: {', '.join(allowed_scales) or '(none -- decline)'}."
         f"{feedback}"
     )
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+
+_WORK_CONTENT_ASK = {
+    "food": "the dish itself: what goes into it, how it looks and tastes, how it is served",
+    "drink": "the drink itself: what goes into it, how it looks and tastes, how it is served",
+    "program": "what the program does and how someone uses it, step by step in plain words (no code)",
+    "tool": "the tool itself: what it is made of, how it is built, what it is used for and how",
+    "craft": "the object itself: its materials, its shape and details, what it is for",
+    "art": "the piece itself: its medium and size, what it shows, its colours and composition",
+    "decoration": "the decoration itself: its materials, how it looks, where and how it is set up",
+    "building": "what now stands there: its structure and materials, its size, how people can use it",
+    "installation": "the installation itself: its parts and materials, what it does, how people meet it",
+    "writing": "the text itself, complete, exactly as written (this IS the work, not a summary of it)",
+    "other": "the thing itself: what it is made of, what it looks like, what it is for",
+}
+
+
+def work_content_prompt(agent: "Agent", ctx: dict) -> list[dict]:
+    """The ONE model call of a finished work (decision.write_work): say what the
+    thing is. Everything structural -- that it was finished, by whom, where, how
+    long it took -- is already settled by rule and given; the model supplies only
+    the content, which is then kept verbatim as the work's readable body."""
+    me = agent.name
+    cat = ctx["category"]
+    limit = 320 if cat == "writing" else 220
+    system = (
+        f"A resident of a small town, {me}, has just finished making something, after real hours of "
+        f"work. You write down what the finished thing IS, so that anyone who comes across it can "
+        f"read it. Write {_WORK_CONTENT_ASK.get(cat, _WORK_CONTENT_ASK['other'])}. "
+        f"Be concrete and specific to THIS maker and THIS town -- their trade, their skill, the place "
+        f"it was made -- and keep it modest: it is the work of a person with the skill described, "
+        f"not a masterpiece. "
+        + ("" if cat == "writing" else
+           "Describe only the thing. Do not tell the story of making it, do not say how anyone "
+           "feels about it or reacts to it, and do not address the reader. ")
+        + f"Do not invent people, events, dates or sums of money that are not given. "
+        f"At most {limit} characters. Respond ONLY with JSON: {{\"content\": \"...\"}}."
+        + roster_directive() + roster_gender_directive() + _lang_directive()
+        + dialogue_locale_directive() + " Task: work_content."
+    )
+    lines = [f"The maker: {character_card(agent)}",
+             f"What was made: \"{ctx['name']}\" -- category {cat}, size {ctx['size']}, "
+             f"made at {ctx['place']} over {ctx['days']} days."]
+    if ctx.get("skill"):
+        lines.append(f"The maker's skill: {ctx['skill']}.")
+    if ctx.get("partners"):
+        lines.append("Made together with: " + ", ".join(ctx["partners"]) + ".")
+    if ctx.get("for"):
+        lines.append(f"It was made as a gift for {ctx['for']}.")
+    if ctx.get("wish"):
+        lines.append(f"What the maker wanted (their own words): {ctx['wish']}")
+    if ctx.get("memories"):
+        lines.append("From the maker's own days while making it:\n" + "\n".join(f"- {m}" for m in ctx["memories"]))
+    hint = local_pronoun_hint([me, ctx["name"], *(ctx.get("partners") or []), ctx.get("for", ""),
+                               ctx.get("wish", ""), *(ctx.get("memories") or [])])
+    if hint:
+        lines.append(hint)
+    lines.append(f"Write what \"{ctx['name']}\" is.")
+    return [{"role": "system", "content": system}, {"role": "user", "content": "\n".join(lines)}]
 
 
 def fact_redo_prompt(done_day: int, done_text: str, title: str, statement: str) -> list[dict]:

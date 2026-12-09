@@ -16,6 +16,7 @@ The tables:
     relationship_deltas  per day, each directed pair whose friendship/trust/conflict moved
     public_objects    things residents left in public places
     facts             the fact ledger: what has already happened, one row each
+    works             things residents make, in progress and finished
 
 The events table mirrors the Event Contract exactly -- that was the point
 of the structured-events refactor.
@@ -293,6 +294,30 @@ class PublicObject(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     __table_args__ = (Index("ix_pubobj_run_loc", "run_id", "location"),)
+
+
+class WorkRow(Base):
+    """A work (agents/works.py): a thing a resident makes -- one row, rewritten as
+    it moves from in progress to finished (or derelict, failed, sold, gifted).
+    ``data`` is the work's whole dict (progress, cost, effects, usage records)."""
+
+    __tablename__ = "works"
+
+    id: Mapped[str] = mapped_column(String(16), primary_key=True)
+    run_id: Mapped[str] = mapped_column(String(32), default="")
+    name: Mapped[str] = mapped_column(Text, default="")
+    category: Mapped[str] = mapped_column(String(16), default="")
+    status: Mapped[str] = mapped_column(String(16), default="")
+    authors: Mapped[list | None] = mapped_column(JSONB, nullable=True, default=None)
+    location: Mapped[str] = mapped_column(String(32), default="")
+    holder: Mapped[str] = mapped_column(String(32), default="")
+    content: Mapped[str] = mapped_column(Text, default="")
+    started_day: Mapped[int] = mapped_column(Integer, default=0)
+    completed_day: Mapped[int] = mapped_column(Integer, default=0)
+    data: Mapped[dict | None] = mapped_column(JSONB, nullable=True, default=None)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (Index("ix_works_run_status", "run_id", "status"),)
 
 
 class FactRow(Base):

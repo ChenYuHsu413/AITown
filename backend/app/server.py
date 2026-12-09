@@ -470,6 +470,7 @@ class Sim:
         self.engine.on_wish_attempt = p.on_wish_attempt  # generation ledger (every attempt)
         self.engine.on_public_object = p.on_public_object  # things residents left in public places
         self.engine.on_fact = p.on_fact                    # the fact ledger
+        self.engine.on_work = p.on_work                    # works, as they move along
         self.engine.narrative.on_digest = p.on_digest      # one sentence per closed day
         self.engine.narrative.on_rel_deltas = p.on_rel_deltas   # the day's relationship moves
         self.engine.set_run_seed(p.run_id)              # stable wish-drive dice for this run
@@ -1874,6 +1875,16 @@ async def facts(run_id: str = "", subject: str = "", kind: str = "") -> JSONResp
         rows = [dict(f) for f in sim.world.facts
                 if (not subject or f["subject"] == subject) and (not kind or f["kind"] == kind)]
     return JSONResponse({"facts": rows, "today": sim.engine.now // DAY_MIN + 1})
+
+
+@app.get("/api/works")
+async def works(author: str = "", status: str = "") -> JSONResponse:
+    """Works of the live town (agents/works.py): in progress and finished, with
+    their content. Filter by author and status."""
+    assert sim is not None
+    rows = [dict(w) for w in sim.world.works
+            if (not author or author in w["authors"]) and (not status or w["status"] == status)]
+    return JSONResponse({"works": rows, "today": sim.engine.now // DAY_MIN + 1})
 
 
 @app.get("/api/day/{day}")

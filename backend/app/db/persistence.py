@@ -30,7 +30,7 @@ from ..llm.usage import LLMCall
 from ..simulation.engine import Event
 from .models import (
     Base, ChapterRow, DailyDigest, EventRow, FactRow, LLMCallRow, MemoryRow, PublicObject, RelationshipDelta, SimulationRun,
-    SnapshotArchive, TranslationCacheRow, WishAttemptRow, WishRow, WorldSnapshot,
+    SnapshotArchive, TranslationCacheRow, WishAttemptRow, WishRow, WorldSnapshot, WorkRow,
 )
 from .url import normalize
 
@@ -84,6 +84,11 @@ class _ObjectWrite:
 @dataclass
 class _FactWrite:
     row: dict          # FactRow columns -- upserted on id
+
+
+@dataclass
+class _WorkWrite:
+    row: dict          # a work's whole dict -- upserted on id
 
 
 @dataclass
@@ -276,6 +281,10 @@ class Persistence:
         """Queue one fact-ledger row (upserted on id). Non-blocking."""
         self._queue.put_nowait(_FactWrite(dict(fact)))
 
+    def on_work(self, work: dict) -> None:
+        """Queue one work (upserted on id as it moves along). Non-blocking."""
+        self._queue.put_nowait(_WorkWrite(dict(work)))
+
     def on_wish_attempt(self, row: dict) -> None:
         """Queue one generation-attempt row. Append-only: a declined or gate-rejected
         attempt is exactly the row worth keeping. Non-blocking."""
@@ -364,6 +373,16 @@ class Persistence:
                                meta=dict(f.get("meta") or {}) or None)
                     await s.execute(pg_insert(FactRow).values(**row).on_conflict_do_update(
                         index_elements=[FactRow.id], set_={k: v for k, v in row.items() if k != "id"}))
+                elif isinstance(item, _WorkWrite):
+                    w = item.row
+                    row = dict(id=str(w["id"]), run_id=self.run_id, name=str(w.get("name", "")),
+                               category=str(w.get("category", ""))[:16], status=str(w.get("status", ""))[:16],
+                               authors=list(w.get("authors") or []), location=str(w.get("location", "")),
+                               holder=str(w.get("holder", "")), content=str(w.get("content", "")),
+                               started_day=int(w.get("started_day", 0)),
+                               completed_day=int(w.get("completed_day", 0)), data=w)
+                    await s.execute(pg_insert(WorkRow).values(**row).on_conflict_do_update(
+                        index_elements=[WorkRow.id], set_={k: v for k, v in row.items() if k != "id"}))
                 elif isinstance(item, _AttemptWrite):
                     row = {k: v for k, v in item.row.items()
                            if k in WishAttemptRow.__table__.columns and k != "id"}

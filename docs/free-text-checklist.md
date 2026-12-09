@@ -38,6 +38,9 @@
 |---|---|---|---|
 | 告白 / 求長久 / 分手 / 和解的場面(第 1、2 站) | 沒有新 task:沿用 `dialogue_turn_tense`,只多了規則寫的意圖句(`decision._heart_intents`) | 事件(say)、聽者記憶 | 1–7 全部沿用逐輪台詞的防線;結果(接受、婉拒、還沒)由規則定,不由台詞定 |
 | 事實帳句子(第 3 站) | **沒有**:`agents/facts.py` 用結構欄位 + 當事人原話(願望標題、章節標題)照模板組 | `facts` 表、快照、三個 prompt 的「已成定局」段 | 不是模型輸出,不需閘門;原話在出生時已過 3、4 |
+| 作品內容(第 4 站) | `work_content`(smart):`{"content"}`,作品是什麼 | 作品的 `content`、`works` 表、事實帳 meta | 1 ✓ roster + 性別 + 代名詞提示;2 —(描述物件,沒有「我」;`writing` 類是作品本文);3 ✓ `_knowledge_lang_ok`;4 ✓ `gender_ok`(先跑,roster 空就 fail-loud);5 ✓;6 ✓ `[gender-reject]`;7 ✓ `no_floor`,寫不出來作品停在 `finishing`,隔天結算再問,不落罐頭。測試:`test_free_text_checklist.WorkContent`、`test_works.Defences` |
+| 專案名稱(第 4 站) | `day_plan.project.name`(晨間計畫的新欄位) | 作品 `name`、記憶、事件、事實帳 | 沿用晨間計畫的 1、2、5、6;3 ✓ `_knowledge_lang_ok`;4 ✓ `gender_ok`;7 不合格只丟掉 project(記入 `dropped`),其餘計畫照常 |
+| 邀人一起做的意圖句(第 4 站) | 沒有新 task:規則寫的意圖句進 `dialogue_turn` | 事件(say) | 沿用逐輪台詞;對方答不答應由 `works.invite_answer`(對方自己的友誼、感受、親和性骰)決定 |
 | 願望的「已成定局」閘門(第 3 站) | `fact_redo`:只回 `{"redo": true|false}` | 不落地(只決定收不收) | 無自由文本;判不了就只留結構規則,不擋 |
 
 **已知限制**:`gender_ok` 只判斷「只點名一位居民」的句子,同時點名兩人以上的句子不猜代名詞歸屬,一律放行。例如「等歐拉,她說…安哥」會漏掉。要不要放寬,等開發者裁決。

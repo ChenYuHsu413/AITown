@@ -71,7 +71,8 @@ if TYPE_CHECKING:
 #   v16 -> v17: the living town -- rule-triggered life events and changing
 #             relationships (eligible_since / pending_* / lives_with / status ride the
 #             state dict, estranged rides the relationship dict), the fact ledger
-#             (`facts`), and objects that remember being tended. Absent on a v16
+#             (`facts`), works and skills (`works`; skills / lessons ride the state
+#             dict), and objects that remember being tended. Absent on a v16
 #             snapshot: nothing pending, nobody estranged, an empty ledger (see
 #             scripts/backfill_facts.py).
 SCHEMA_VERSION = 17
@@ -102,6 +103,7 @@ def capture(engine: "SimulationEngine", world: "World", decisions: "DecisionEngi
         "active_effects": [dict(e) for e in world.active_effects],
         "objects": [dict(o) for o in world.objects],
         "facts": [dict(f) for f in world.facts],
+        "works": [dict(w) for w in world.works],
         "dialogue": {"day": decisions._dialogue_day, "count": decisions._dialogues_today},
         "chronicle": [dict(c) for c in engine.chronicle[-200:]],
         "narrative": engine.narrative.capture(),
@@ -193,6 +195,10 @@ def restore(payload: dict, engine: "SimulationEngine", world: "World",
     if "facts" in payload:       # v17+; older snapshots: an empty ledger
         world.facts = [dict(f) for f in (payload.get("facts") or [])
                        if isinstance(f, dict) and f.get("subject") and f.get("text")]
+
+    if "works" in payload:       # v17+; older snapshots: nothing made yet
+        world.works = [dict(w) for w in (payload.get("works") or [])
+                       if isinstance(w, dict) and w.get("id") and w.get("authors")]
 
     dialogue = payload.get("dialogue") or {}
     if "day" in dialogue:

@@ -57,6 +57,8 @@ class AgentState:
     last_meal_slot: int = -1                # (day, eat-slot) already paid for -- stops double-charging
     seen_landmark_progress: dict[str, float] = field(default_factory=dict)  # landmark_id -> progress last noticed
     seen_objects: list[str] = field(default_factory=list)   # public object ids already taken in (one roll each)
+    skills: dict[str, float] = field(default_factory=dict)      # skill -> level (agents/works.py), 0..SKILL_MAX
+    lessons: dict[str, dict] = field(default_factory=dict)       # skill -> {"from", "n", "day"}: lessons so far
     object_seen_at: dict[str, int] = field(default_factory=dict)   # object id -> sim minute first come across
     closed_reroute_notes: dict[str, int] = field(default_factory=dict)  # shop_id -> sim-day already noted "found it closed"
     # Life transitions (see agents/transitions.py). A decided change is staged here

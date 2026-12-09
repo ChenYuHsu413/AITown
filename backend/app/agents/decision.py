@@ -39,6 +39,7 @@ from . import bonds as bonds_mod
 from . import chapters as chapters_mod
 from . import dayplan as dayplan_mod
 from . import facts as facts_mod
+from . import works as works_mod
 from . import life as life_mod
 from . import mood as mood_mod
 from . import romance as romance_mod
@@ -1558,6 +1559,7 @@ class DecisionEngine:
             item["text"] = _resolve_placeholders(item["text"], world, at)
         for key in ("town_objects", "my_actions", "facts"):
             material[key] = [_resolve_placeholders(t, world, at) for t in material.get(key) or []]
+        material["project"] = _resolve_placeholders(material.get("project") or "", world, at)
         rejection = ""
         log = attempts if attempts is not None else []
         last_hit = ""                    # the old wish the previous attempt ran into, if any
@@ -1670,6 +1672,51 @@ class DecisionEngine:
             print(f"[wish] redo judge unavailable for {agent.id} ({err!r}) -- structure alone decides", flush=True)
             return None
         return hit if res.parsed.get("redo") else None
+
+    # ---- a finished work: the one LLM call that says what it is ----------------
+
+    async def write_work(self, agent: Agent, world: World, work: dict, now: int) -> str:
+        """What the finished thing is, in words (smart tier). Every free-text
+        defence applies -- roster and pronoun hint in the prompt, the zh gate and
+        the pronoun gate on the answer, no canned floor. Raises when no provider
+        gives an acceptable answer: the work then stays ``finishing`` and is asked
+        again at the next settlement, never filled with a stock line."""
+        res = lambda t: _resolve_placeholders(t, world, now)   # noqa: E731
+        place = world.locations.get(work["location"])
+        skill = works_mod.SKILL_OF.get(work["category"], "")
+        wish = next((w for w in wishes_mod.active_wishes(agent)
+                     if any(r.kind in ("work_made", "work_together") for r in w.requirements)), None)
+        since = (int(work["started_day"]) - 1) * 24 * 60
+        ctx = {
+            "name": work["name"], "category": work["category"], "size": work["size"],
+            "place": ((place.name_zh or place.name) if texts.zh_native() else place.name) if place else work["location"],
+            "days": max(1, now // (24 * 60) + 1 - int(work["started_day"])),
+            "skill": (f"{texts.skill_name(skill)} {texts.T('skill_level', n=works_mod.level(agent, skill))}"
+                      if skill else ""),
+            "partners": [world.agents[x].name for x in work["authors"] if x != agent.id and x in world.agents],
+            "for": world.agents[work["for"]].name if work.get("for") in world.agents else "",
+            "wish": wish.statement if wish is not None else "",
+            "memories": [res(m.text) for m in agent.memory.items
+                         if m.minute >= since and m.importance >= 4 and m.kind != "biography"][-5:],
+        }
+        limit = 400 if work["category"] == "writing" else 300
+
+        def ok(r: object) -> bool:
+            p = getattr(r, "parsed", None)
+            text = str(p.get("content") or "").strip() if isinstance(p, dict) else ""
+            right_pronouns = gender_ok(text)      # first: a bare roster must fail loud, whatever else is wrong
+            if not (8 <= len(text) <= limit) or not _note_zh_gate(_knowledge_lang_ok(text)):
+                return False
+            if not _note_gender_gate(right_pronouns):
+                if _GATE_DIAG:
+                    print(f"[gender-reject] {getattr(r, 'provider', '?')} {agent.id} work={text[:140]!r}", flush=True)
+                return False
+            return True
+        out = await self.router.generate(
+            task="work_content", messages=builders.work_content_prompt(agent, ctx), agent_id=agent.id,
+            sim_minute=now, schema={"type": "object"}, max_tokens=700 if builders.lang_is_zh() else 400,
+            validate=ok, per_call_timeout=45.0, no_floor=True)
+        return str(out.parsed["content"]).strip()
 
     # ---- chapter closure: the one LLM call (smart tier, rare) ----------------
 
@@ -1959,6 +2006,13 @@ class DecisionEngine:
             a_intents.append(f"Something you want to bring up: {a_mention}")
         if b_mention:
             b_intents.append(f"Something you want to bring up: {b_mention}")
+        for lead, other, intents in ((a, b, a_intents), (b, a, b_intents)):
+            asked = next((w for w in world.works if w["status"] == "in_progress"
+                          and w["authors"][0] == lead.id and w.get("invited") == other.id), None)
+            if asked is not None:      # the asking is theirs; the answer is the other's (works.settle_invite)
+                intents.append(
+                    f"You have started making \"{asked['name']}\" and you would like {other.name} to make "
+                    f"it with you. Ask them, in your own words. Whether they join is entirely up to them.")
         for cf, intents, partner in ((confide_fwd, a_intents, b), (confide_rev, b_intents, a)):
             if cf:
                 intents.append(
@@ -2310,6 +2364,11 @@ class DecisionEngine:
         if plan.is_confront:
             confrontation = self._settle_confrontation(a, b, world, plan.confront_rumor_id, parsed, now)
         beats = self._settle_turn_consequences(plan, world, turns, now)
+        # Making: a lesson is a real talk with someone better at it; an invitation to
+        # make something together is answered by the one who was asked.
+        sentiments = {x.id: float((per_side.get(x.id) or signals)["sentiment"]) for x in (a, b)}
+        beats += works_mod.lesson(world, a, b, now // (24 * 60) + 1)
+        beats += works_mod.settle_invite(world, a, b, sentiments, self.wish_run_seed, now)
         return turns, signals, confrontation, milestone, romance_events, beats
 
     def _settle_turn_consequences(self, plan: ConvPlan, world: World, turns: list, now: int) -> list[dict]:

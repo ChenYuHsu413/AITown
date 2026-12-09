@@ -162,6 +162,14 @@ class MockProvider(LLMProvider):
             })[outcome]
             refs = re.findall(r"\[([0-9a-f]{8})\]", raw)[:2]
             parsed = {"biography_line": line, "emotional_residue": residue, "memory_refs": refs}
+        elif "task: work_content" in prompt:
+            raw = " ".join(m.get("content", "") for m in messages)
+            name = (re.search(r'Write what "(.+?)" is', raw) or re.search(r"(x)", "x")).group(1)
+            parsed = {"content": (f"「{name}」:用手邊找得到的材料做成,樣子樸實,做工仔細,放在這裡給人看、給人用。" if zh
+                                  else f"\"{name}\": made from what was at hand, plain and carefully put together, "
+                                       "left here to be looked at and used.")}
+        elif "task: day_plan" in prompt and "task: day_plan_ordinary" not in prompt and self._makes(prompt, messages):
+            parsed = self._making_plan(" ".join(m.get("content", "") for m in messages), zh)
         elif "task: day_plan" in prompt:
             # The floor wakes up to an ordinary day: no changes, so a mock run's
             # timetable is exactly the routine (tests drive real plans directly).
@@ -312,6 +320,40 @@ class MockProvider(LLMProvider):
             output_tokens=len(text) // 4,
             latency_ms=rng.randint(5, 20),
         )
+
+    # The floor's making: a resident with a project under way puts an afternoon into
+    # it on most free days, and now and then someone with nothing on starts a small
+    # one. Deterministic per (resident, day); off unless AI_TOWN_MOCK_MAKING=1 (the
+    # rehearsal turns it on -- tests keep the plain ordinary day).
+    @staticmethod
+    def _makes(prompt: str, messages: list) -> bool:
+        import os
+        return os.environ.get("AI_TOWN_MOCK_MAKING") == "1"
+
+    @staticmethod
+    def _making_plan(raw: str, zh: bool) -> dict:
+        import hashlib
+        who = (re.search(r"You are (\S+)", raw) or re.search(r"(x)", "x")).group(1)
+        day = (re.search(r"Today is Day (\d+)", raw) or re.search(r"(0)", "0")).group(1)
+        roll = int(hashlib.sha256(f"making|{who}|{day}".encode()).hexdigest()[:8], 16) / 0xFFFFFFFF
+        ordinary = {"intent": "今天就照平常的步調過。" if zh else "Just an ordinary day, at my usual pace.",
+                    "nothing_special": True, "skip_work": 0.0, "slots": [], "actions": []}
+        under_way = "project under way:" in raw or "project you joined, under way:" in raw
+        if under_way and roll < 0.7:
+            return {"intent": "今天要把手上在做的東西再往前推一點。" if zh else "Today I put more time into what I am making.",
+                    "nothing_special": False, "skip_work": 0.0, "slots": [], "actions": [],
+                    "project": {"from": 19, "to": 21}}
+        if not under_way and roll < 0.06:
+            kinds = (("craft", "一張小木凳" if zh else "a small wooden stool"),
+                     ("art", "一幅公園的水彩" if zh else "a watercolour of the park"),
+                     ("tool", "一個晾衣架" if zh else "a drying rack"),
+                     ("writing", "一篇寫小鎮的短文" if zh else "a short piece about the town"))
+            cat, name = kinds[int(roll * 1000) % len(kinds)]
+            return {"intent": "我想動手做一樣自己的東西。" if zh else "I want to make something of my own.",
+                    "nothing_special": False, "skip_work": 0.0, "slots": [], "actions": [],
+                    "project": {"from": 19, "to": 21, "name": name, "category": cat, "size": "small",
+                                "place": "home", "with": None, "for": None}}
+        return ordinary
 
     @staticmethod
     def _dialogue_turn(raw: str, rng: random.Random, zh: bool) -> dict:

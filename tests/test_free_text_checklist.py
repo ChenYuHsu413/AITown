@@ -187,6 +187,52 @@ class MorningPlan(unittest.TestCase):
         self.assertEqual(builders.GATE_REJECTS["generation_gender"], n + 1)
 
 
+class WorkContent(unittest.TestCase):
+    """A finished work's content (decision.write_work): the one new model-written
+    text of the living-town work. Roster in, zh gate + pronoun gate on the way out,
+    no canned floor, fail-loud without a roster."""
+
+    def setUp(self):
+        self.world, self.engine = make_world()
+        self.aisi = self.world.agents["aisi"]
+        self.work = {"id": "w1", "name": "紅外線計數器", "category": "program", "size": "small",
+                     "authors": ["aisi"], "location": "park", "started_day": 1, "for": ""}
+        self.seen = {}
+
+        async def generate(**kw):
+            self.seen.update(kw)
+            raise RuntimeError("captured")
+        with unittest.mock.patch.dict(os.environ, ZH), \
+                unittest.mock.patch.object(self.engine.decisions.router, "generate", generate):
+            with self.assertRaises(RuntimeError):
+                asyncio.run(self.engine.decisions.write_work(self.aisi, self.world, self.work, NOW))
+
+    def gate(self, text):
+        with unittest.mock.patch.dict(os.environ, ZH):
+            return self.seen["validate"](LLMResult(text="", parsed={"content": text}, provider="fake", model="f"))
+
+    def test_prompt_carries_the_roster_and_no_floor(self):
+        system = self.seen["messages"][0]["content"]
+        self.assertIn("希希 is male", system)
+        self.assertIn("Task: work_content.", system)
+        self.assertTrue(self.seen["no_floor"])
+
+    def test_a_misgendered_content_is_refused_and_counted(self):
+        before = rejects_before()
+        self.assertFalse(self.gate("這是替希希寫的計數程式,她只要按一下按鈕,就會開始數經過的人。"))
+        self.assertEqual(rejects_before(), before + 1)
+        self.assertTrue(self.gate("這是替希希寫的計數程式,他只要按一下按鈕,就會開始數經過的人。"))
+
+    def test_english_or_soup_is_refused_in_a_zh_town(self):
+        self.assertFalse(self.gate("A small program that counts the people who walk past the sensor."))
+        self.assertFalse(self.gate("計數the程式counts人people經過when感測器"))
+
+    def test_the_gate_fails_loud_without_a_roster(self):
+        with unittest.mock.patch.object(builders, "_ROSTER", []):
+            with self.assertRaises(builders.RosterNotLoadedError):
+                asyncio.run(self.engine.decisions.write_work(self.aisi, self.world, self.work, NOW))
+
+
 class RumorPaths(unittest.TestCase):
     def test_a_misgendered_leak_falls_back(self):
         world, engine = make_world()

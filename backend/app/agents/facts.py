@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 
 KINDS = (
     "wish_completed", "wish_failed", "wish_abandoned", "chapter_closed",
-    "work_completed", "work_failed", "skill_learned",
+    "work_completed", "work_failed", "work_sold", "work_gifted", "shop_menu", "skill_learned",
     "relationship", "cohabit", "transition",
     "moved_in", "moved_out", "illness", "death", "new_life",
     "shop_opened", "shop_closed", "shop_changed_hands",

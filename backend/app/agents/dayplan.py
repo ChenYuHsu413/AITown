@@ -116,6 +116,8 @@ def material(agent: "Agent", world: "World", decisions, day: int) -> dict:
               if loc.kind != "home" or lid == agent.home]
     from . import actions as actions_mod
     from . import facts as facts_mod
+    from . import works as works_mod
+    project = works_mod.current(world, agent.id)
     objects = []
     for lid in world.locations:
         for line in actions_mod.scene_lines(world, lid, day_start, agent):
@@ -129,6 +131,10 @@ def material(agent: "Agent", world: "World", decisions, day: int) -> dict:
                or not any(act == "work" for _, _, act, _ in routine_segments(agent, day)),
         "mood": mood_mod.describe(agent, world),
         "facts": [res(t) for t in facts_mod.for_prompt(world, agent.id)],
+        "project": res(works_mod.progress_line(project)) if project is not None else "",
+        "project_mine": project is not None and project["authors"][0] == agent.id,
+        "skills": works_mod.skills_line(agent),
+        "work_cost": dict(pacing.WORK_COST),
         "duty": _duty(agent), "usual": usual, "yesterday": yesterday, "talked": talked,
         "wishes": wishes, "chapter": chapter, "people": people, "tense": tense,
         "promise": promise, "places": places, "money": int(agent.state.money),
@@ -328,6 +334,51 @@ def validate_actions(raw: object, agent: "Agent", world: "World", day: int, slot
     return out, dropped
 
 
+def validate_project(raw: object, agent: "Agent", world: "World", day: int, slots: list) -> tuple:
+    """The making part of a plan: a stretch of today spent on a work. With a work
+    already under way it is simply more time on that one (whatever else the answer
+    says); otherwise it is a proposal for a new one -- a name, a coarse category, a
+    size, a place they may use, and optionally someone to ask along or to make it
+    for. Whether it can start (money, place) is settled when the plan is installed.
+    Returns ({"work": id} | {"new": spec} | None, dropped)."""
+    from . import works as works_mod
+    from .decision import _knowledge_lang_ok, _note_gender_gate, gender_ok
+    if not isinstance(raw, dict):
+        return None, []
+    try:
+        fr, to = int(raw.get("from")), int(raw.get("to"))
+    except (TypeError, ValueError):
+        return None, ["project: bad hours"]
+    dow = (day - 1) % 7
+    if not (7 <= fr < to <= 22) or to - fr > pacing.WORK_SLOT_MAX_HOURS:
+        return None, ["project: hours out of range"]
+    if any(agent.routine.current(m, dow).action == "sleep" for m in range(fr * 60, to * 60, 30)):
+        return None, ["project: sleep time"]
+    if any(fr * 60 < x["to"] and x["from"] < to * 60 for x in slots):
+        return None, ["project: overlaps"]
+    going = works_mod.current(world, agent.id)
+    if going is not None:
+        out, loc = {"work": going["id"]}, going["location"]
+    else:
+        name = str(raw.get("name") or "").strip().strip("「」『』\"").rstrip("。.")
+        if not name or len(name) > 30 or not _knowledge_lang_ok(name):
+            return None, ["project: unreadable name"]
+        if not _note_gender_gate(gender_ok(name)):
+            return None, ["project: wrong pronoun"]
+        loc = _place(world, agent, raw.get("place"))
+        if not loc or not works_mod.place_ok(world, agent, loc):
+            return None, ["project: no place to make it"]
+        category = str(raw.get("category") or "").strip().lower()
+        size = str(raw.get("size") or "").strip().lower()
+        out = {"new": {"name": name, "location": loc,
+                       "category": category if category in works_mod.CATEGORIES else "other",
+                       "size": size if size in works_mod.SIZES else "small",
+                       "with": addressee(str(raw.get("with") or ""), agent, world),
+                       "for": addressee(str(raw.get("for") or ""), agent, world)}}
+    slots.append({"from": fr * 60, "to": to * 60, "location": loc, "action": "make"})
+    return out, []
+
+
 def validate(raw: object, agent: "Agent", world: "World", day: int) -> dict:
     """The model's answer -> a plan the rules accept. Unacceptable slots are dropped
     one by one (recorded), never the whole morning."""
@@ -375,14 +426,15 @@ def validate(raw: object, agent: "Agent", world: "World", day: int) -> dict:
         if doing == "eat" and place.price > 0 and agent.state.money < place.price:
             dropped.append("can't afford it"); continue
         slots.append({"from": fr * 60, "to": to * 60, "location": loc, "action": DOING_ACTION[doing]})
+    project, p_dropped = validate_project(None if nothing else p.get("project"), agent, world, day, slots)
     actions, a_dropped = validate_actions([] if nothing else p.get("actions"), agent, world, day, slots)
-    dropped += a_dropped
+    dropped += p_dropped + a_dropped
     work_day = (not off_today(agent, world, day)
                 and any(act == "work" for _, _, act, _ in routine_segments(agent, day)))
     duty = float(agent.profile.personality.get("conscientiousness", 0.5))
     skip = (not nothing) and work_day and desire > duty
     return {"day": day, "intent": intent, "slots": slots, "skip_work": skip,
-            "skip_desire": round(desire, 2), "dropped": dropped, "actions": actions}
+            "skip_desire": round(desire, 2), "dropped": dropped, "actions": actions, "project": project}
 
 
 def action_at(agent: "Agent", start: int) -> dict | None:

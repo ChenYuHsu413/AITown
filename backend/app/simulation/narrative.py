@@ -39,6 +39,7 @@ MAJOR = frozenset({
     "romance_dating", "romance_rejected", "romance_partners", "proposal_waits",
     "transition",
     "moved_in", "broke_up", "estranged", "reconciled",
+    "work_done",
 })
 # notable: a setback, a relationship changing stage, a secret told, a first
 # conversation -- plus the two world-sized beats the spec's list leaves unnamed (a
@@ -47,6 +48,8 @@ MAJOR = frozenset({
 NOTABLE = frozenset({
     "wish_frustrated",
     "milestone", "jealous", "moved_apart", "reconcile_failed",
+    "work_started", "work_failed", "work_sold", "work_gifted", "menu_added", "skill_up",
+    "collab_joined", "collab_declined",
     "confide", "leak",
     "landmark_done",
     "stormed_off", "promise_made", "promise_missed", "skipped_work", "made_object",
@@ -102,6 +105,16 @@ _PHRASES: dict[str, tuple[str, str]] = {
     "promise_missed": ("{a} and {b} had promised to meet, but it never happened", "{a}和{b}說好的見面落空了"),
     "skipped_work": ("{a} didn't go to work", "{a}今天沒去上班"),
     "made_object": ("{a} left something at {loc} for the town to see", "{a}在{loc}留下了一樣東西"),
+    "work_started": ("{a} started making something at {loc}", "{a}在{loc}開始動手做一樣東西"),
+    "work_done": ("{a} finished something they had been making at {loc}", "{a}在{loc}把手上的作品做完了"),
+    "work_failed": ("something {a} was making came to nothing", "{a}在做的東西沒有做成"),
+    "work_sold": ("{a} sold something they made to {b}", "{a}把自己做的東西賣給了{b}"),
+    "work_gifted": ("{a} gave {b} something they had made", "{a}把親手做的東西送給了{b}"),
+    "menu_added": ("there is something new on the menu at {loc}", "{loc}的菜單上多了一樣新東西"),
+    "skill_up": ("{a} got better at their craft", "{a}的本事又進了一步"),
+    "collab_joined": ("{a} joined {b} in making something", "{a}答應和{b}一起做一樣東西"),
+    "collab_declined": ("{a} did not take up {b}'s invitation to make something together",
+                        "{a}沒有答應和{b}一起做東西"),
 }
 _QUIET = (
     ("A quiet day; the town went about its usual rhythm.", "平靜的一天,小鎮照著平常的步調過。"),

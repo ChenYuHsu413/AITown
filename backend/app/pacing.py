@@ -133,3 +133,28 @@ FACTS_PROMPT_CAP = _num("FACTS_PROMPT_CAP", 8, int)             # settled facts 
 FACT_SUSPECT_SIMILARITY = _num("FACT_SUSPECT_SIMILARITY", 0.35)  # a proposed wish this close to a done thing is judged
 FACT_REDO_SIMILARITY = _num("FACT_REDO_SIMILARITY", 0.75)        # ... and this close is a redo even with no judge
 OBJECT_TEND_OVERLAP = _num("OBJECT_TEND_OVERLAP", 0.6)           # share of a thing's name an action must contain to be done TO it
+
+
+# ---- works, making and skill (agents/works.py) ----
+WORK_DAYS = {"small": (1, 3), "medium": (4, 10), "large": (11, 20)}   # the days a work is sized at
+WORK_HOURS_PER_DAY = _num("WORK_HOURS_PER_DAY", 2.0)            # hours of making one sized day stands for
+WORK_COST = {"small": 20, "medium": 80, "large": 250}           # materials, paid when it starts
+WORK_SKILL_SPEED = _num("WORK_SKILL_SPEED", 0.10)               # hours saved per skill level ...
+WORK_SKILL_SPEED_MAX = _num("WORK_SKILL_SPEED_MAX", 0.50)       # ... up to half
+WORK_SUCCESS = {"small": 0.95, "medium": 0.85, "large": 0.75}   # chance it comes out, unskilled
+WORK_SUCCESS_PER_LEVEL = _num("WORK_SUCCESS_PER_LEVEL", 0.05)
+WORK_SUCCESS_MAX = _num("WORK_SUCCESS_MAX", 0.98)
+WORK_DERELICT_DAYS = _num("WORK_DERELICT_DAYS", 10, int)        # untouched this long -> derelict
+WORK_SLOT_MAX_HOURS = _num("WORK_SLOT_MAX_HOURS", 4, int)       # a making stretch in one day's plan
+WORK_PRICE = {"small": 40, "medium": 160, "large": 500}         # what a sellable work goes for
+WORK_SALE_DAILY_P = _num("WORK_SALE_DAILY_P", 0.15)             # a thing for sale finds a buyer, per day
+SKILL_GAIN = {"small": 0.34, "medium": 1.0, "large": 2.0}       # skill from finishing a work of that size
+SKILL_MAX = _num("SKILL_MAX", 5, int)
+TEACH_SESSIONS = _num("TEACH_SESSIONS", 3, int)                 # real talks together per level taught
+COLLAB_FRIENDSHIP = _num("COLLAB_FRIENDSHIP", 50.0)             # the invited one's friendship toward the maker
+COLLAB_SENTIMENT = _num("COLLAB_SENTIMENT", 0.5)                # how the asking talk felt to them
+COLLAB_BASE_P = _num("COLLAB_BASE_P", 0.40)
+COLLAB_AGREEABLE_P = _num("COLLAB_AGREEABLE_P", 0.50)           # + this x their agreeableness
+MENU_BONUS = _num("MENU_BONUS", 0.05)                           # each dish of the shop's own adds this to a sale
+MENU_BONUS_MAX = _num("MENU_BONUS_MAX", 0.25)
+ART_MOOD = _num("ART_MOOD", 0.03)                               # daily lift for whoever is around a placed piece

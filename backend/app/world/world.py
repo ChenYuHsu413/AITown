@@ -18,6 +18,7 @@ ENERGY_PER_HOUR = {
     "rest": +8,
     "eat": +5,
     "work": -6,
+    "make": -4,
     "move": -2,
     "talk": -1,
     "idle": -1,
@@ -34,7 +35,7 @@ LANDMARK_WORK_DIVISOR = 1200
 
 # How the pure-rules observation layer narrates a neighbour's current action.
 _ACTIVITY_VERB = {
-    "work": "working", "rest": "resting", "eat": "eating",
+    "work": "working", "make": "making something", "rest": "resting", "eat": "eating",
     "talk": "talking", "idle": "idling", "move": "heading out",
 }
 
@@ -91,6 +92,8 @@ class World:
         self.objects: list[dict] = []
         # The fact ledger (agents/facts.py): what has already happened, one dict each.
         self.facts: list[dict] = []
+        # Works (agents/works.py): things residents make, in progress and finished.
+        self.works: list[dict] = []
 
     # ---- world effects (rain / festival) ----------------------------
 
@@ -236,6 +239,9 @@ class World:
                     # Broken equipment = a slower, poorer service: the sale rings up at
                     # 0.6x (a real revenue bite) until Long fixes it.
                     take = loc.price * 0.6 if loc.broken else loc.price
+                    # The shop's own dishes (works on its menu) make a sale worth more.
+                    from ..agents import works as works_mod
+                    take = round(take * (1 + works_mod.menu_bonus(self, loc.id)), 2)
                     st.money -= take
                     owner = self.agents.get(loc.owner)
                     if owner is not None:

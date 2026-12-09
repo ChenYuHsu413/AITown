@@ -51,6 +51,7 @@ def build(payload: dict, run_id: str = ""):
     """A whole in-memory town from a snapshot payload, on the mock provider."""
     os.environ["AI_TOWN_LIVE"] = "0"
     os.environ["AI_TOWN_DB_URL"] = ""          # nothing below may reach a database
+    os.environ["AI_TOWN_MOCK_MAKING"] = "1"    # the mock floor proposes and continues making projects
     from backend.app.agents.decision import DecisionEngine
     from backend.app.llm.factory import build_router
     from backend.app.simulation import snapshot as snapshot_mod
@@ -141,6 +142,8 @@ async def main() -> None:
     print("friendship before:", before)
     print("friendship after: ", friendship_hist(world))
     print("fact ledger:", len(world.facts), dict(collections.Counter(f["kind"] for f in world.facts)))
+    print("works:", dict(collections.Counter(f"{w['category']}:{w['status']}" for w in world.works)))
+    print("skills:", {a.id: {k: round(v, 2) for k, v in a.state.skills.items()} for a in world.agents.values() if a.state.skills})
     print("all verbs:", dict(sorted(verbs.items(), key=lambda kv: -kv[1])))
     extra = getattr(engine, "rehearsal_summary", None)
     if callable(extra):

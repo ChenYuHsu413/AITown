@@ -27,6 +27,7 @@ from ..agents import transitions as transitions_mod
 from .. import pacing
 from ..agents import dayplan as dayplan_mod
 from ..agents import facts as facts_mod
+from ..agents import works as works_mod
 from ..agents import mood as mood_mod
 from ..agents import texts
 from ..agents import wishes as wishes_mod
@@ -154,6 +155,16 @@ _EN_TEMPLATES = {
     "sleep": "{actor} went to sleep at {loc}",
     "eat": "{actor} is eating at {loc}",
     "work": "{actor} is working at {loc}",
+    "make": "{actor} is making something at {loc}",
+    "work_started": "{actor} started making \"{text}\" at {loc}",
+    "work_done": "{actor} finished \"{text}\" at {loc}",
+    "work_failed": "{actor}'s \"{text}\" came to nothing",
+    "work_sold": "{actor} sold \"{text}\" to {target}",
+    "work_gifted": "{actor} gave \"{text}\" to {target}",
+    "menu_added": "\"{text}\" is on the menu at {loc}",
+    "skill_up": "{actor} got better at {text}",
+    "collab_joined": "{actor} joined {target} in making \"{text}\"",
+    "collab_declined": "{actor} did not take up {target}'s invitation to make \"{text}\"",
     "rest": "{actor} is resting at {loc}",
     "idle": "{actor} is idling at {loc}",
     "move": "{actor} is heading out",
@@ -212,7 +223,13 @@ _EN_TEMPLATES = {
 # The town's living history: the notable beats worth remembering (see Sim.chronicle
 # / the frontend Chronicle). Confide/confront/landmark/belief/broke/world-events are
 # ordinary bus events; leak/secret_born/week_close are published just for this.
+# What happens to a work (agents/works.py); published and recorded by _work_beats.
+WORK_VERBS = frozenset({"work_started", "work_done", "work_failed", "work_sold", "work_gifted",
+                        "menu_added", "skill_up", "collab_joined", "collab_declined"})
+
 CHRONICLE_VERBS = {
+    "work_started", "work_done", "work_failed", "work_sold", "work_gifted", "menu_added", "skill_up",
+    "collab_joined", "collab_declined",
     "confide", "confronted", "landmark_done", "belief", "broke",
     "rain_start", "rain_end", "festival_start", "festival_end",
     "leak", "secret_born", "week_close", "transition", "milestone",
@@ -229,6 +246,8 @@ CHRONICLE_ICONS = {
     "jealous": "🌧️", "estranged": "🧊", "reconciled": "🤝", "reconcile_failed": "🤝",
     "breakdown": "🛠️", "repaired": "🔧", "met_up": "🫂", "stormed_off": "💢", "promise_missed": "⌛", "skipped_work": "🛋️", "made_object": "🪧",
     "chapter_closed": "📖", "chapter_started": "📗",
+    "work_started": "🧰", "work_done": "✨", "work_failed": "🥀", "work_sold": "🪙", "work_gifted": "🎁",
+    "menu_added": "🍽️", "skill_up": "📈", "collab_joined": "🤲", "collab_declined": "🤲",
 }
 
 # Chapter closure: wall-clock bound on the one smart-tier call; past it (or on a
@@ -337,6 +356,8 @@ class SimulationEngine:
         self.life_table: list[dict] = []     # the last settlement's life-event dice (agents/life.py)
         self.on_public_object: Callable[[dict], None] | None = None   # public_objects ledger
         self.on_fact: Callable[[dict], None] | None = None            # the fact ledger (agents/facts.py)
+        self.on_work: Callable[[dict], None] | None = None            # works (agents/works.py), upserted
+        self._finishing: set[str] = set()                             # works whose content is being written
         self._reflect_sem = asyncio.Semaphore(REFLECT_MAX_CONCURRENT)
         # Dialogue patient-retry observability (surfaced at /api/usage as proof the
         # retry is doing its job). ``retried`` = conversations that failed the first
@@ -612,6 +633,7 @@ class SimulationEngine:
         # by rule (agents/life.py); a life change that comes up applies right below.
         self._roll_life_events()
         self._settle_bonds()
+        self._settle_works()
         # Staged life changes take effect now, on the clean day boundary.
         self._apply_pending_transitions()
         # Interludes that have run their course lapse into ordinary days.
@@ -666,6 +688,9 @@ class SimulationEngine:
         if plan.get("intent"):
             agent.memory.add(MemoryItem(minute=self.now, importance=3, kind="reflection",
                                         text=texts.T("day_intent", text=plan["intent"])))
+        new = (plan.get("project") or {}).get("new")
+        if new:
+            self._start_work(agent, new, plan)
         self.plan_stats["plans"] += 1
         self.plan_stats["changed"] += bool(plan["slots"] or plan["skip_work"])
         self.plan_stats["dropped_slots"] += len(plan.get("dropped") or [])
@@ -677,6 +702,136 @@ class SimulationEngine:
                 if loc.owner == agent.id and loc.price > 0:
                     loc.closed_on = plan["day"]
             self._publish("action", "skipped_work", actor=agent, location_id=agent.state.location)
+
+    # ---- works: making, finishing, what comes of it (agents/works.py) ----------
+
+    def _emit_work(self, work: dict) -> None:
+        if self.on_work is not None:
+            try:
+                self.on_work(dict(work))
+            except Exception as err:
+                print(f"[works] write failed: {err!r}", flush=True)
+
+    def _start_work(self, agent: Agent, spec: dict, plan: dict | None = None) -> dict | None:
+        """A proposed work starts, if the rules let it: the materials are paid for
+        and the place is theirs to use. A start that fails is remembered and goes on
+        the record; today's making stretch is then just time at the place."""
+        work, why = works_mod.new(self.world, agent, spec, self.now, self.run_seed)
+        if work is None:
+            for s in (plan or {}).get("slots") or []:
+                if s.get("action") == "make":
+                    s["action"] = "idle"
+            if why in ("money", "place"):
+                agent.memory.add(MemoryItem(minute=self.now, importance=5, kind="reflection", tags=["work"],
+                                            text=texts.T(f"work_nostart_{why}", name=spec["name"])))
+                self._work_beats([{"verb": "work_failed", "actor": agent.id, "location": spec["location"],
+                                   "text": spec["name"], "detail": f"nostart:{why}"}])
+            return None
+        agent.memory.add(MemoryItem(minute=self.now, importance=5, kind="reflection", tags=["work"],
+                                    text=texts.T("work_started_self", name=work["name"], loc=work["location"])))
+        self._emit_work(work)
+        self._work_beats([{"verb": "work_started", "actor": agent.id, "target": work.get("invited", ""),
+                           "location": work["location"], "text": work["name"],
+                           "detail": f"{work['category']}:{work['size']}:{work['hours_needed']}h:{work['cost']}",
+                           "obj": {"work": work["id"], "category": work["category"]}}])
+        return work
+
+    def _finish_work(self, work: dict) -> None:
+        """The hours are in. Dice say whether it came out; if it did, its content is
+        written in the background (one call) and then it exists."""
+        if work["id"] in self._finishing:
+            return
+        if not work.get("rolled"):
+            work["rolled"] = True
+            if not works_mod.came_out(work, self.world, self.run_seed):
+                works_mod.fail(self.world, work, "failed", self.now)
+                self._emit_work(work)
+                self._work_beats([{"verb": "work_failed", "actor": work["authors"][0],
+                                   "location": work["location"], "text": work["name"], "detail": "failed",
+                                   "obj": {"work": work["id"], "authors": list(work["authors"])}}])
+                return
+        self._finishing.add(work["id"])
+        self._spawn(self._work_content_task(work))
+
+    async def _work_content_task(self, work: dict) -> None:
+        lead = self.world.agents.get(work["authors"][0])
+        try:
+            content = await self.decisions.write_work(lead, self.world, work, self.now)
+        except builders.RosterNotLoadedError:
+            raise
+        except Exception as err:        # no acceptable answer: it stays `finishing`, asked again tomorrow
+            print(f"[works] {work['id']} content not written ({err!r}) -- retried at the next settlement", flush=True)
+            return
+        finally:
+            self._finishing.discard(work["id"])
+        self._work_beats(works_mod.complete(self.world, work, content, self.now))
+        self._emit_work(work)
+        self._event_snapshot("work_done")
+
+    def _work_beats(self, beats: list[dict], minute: int | None = None) -> None:
+        """Publish what happened to a work and put the lasting part on the record."""
+        at = self.now if minute is None else minute
+        agents = self.world.agents
+        for b in beats:
+            actor, target = agents.get(b.get("actor", "")), agents.get(b.get("target", ""))
+            self._publish("action", b["verb"], actor=actor, target=target, location_id=b.get("location", ""),
+                          text=b.get("text", ""), detail=b.get("detail", ""), minute=minute, obj=b.get("obj"))
+            verb, name, loc = b["verb"], b.get("text", ""), b.get("location", "")
+            obj = b.get("obj") or {}
+            if verb == "work_done":
+                work = next((w for w in self.world.works if w["id"] == obj.get("work")), None)
+                cat = texts.category_name(obj.get("category", "other"))
+                for aid in obj.get("authors") or []:
+                    others = [x for x in obj["authors"] if x != aid]
+                    text = (texts.T("fact_work_done_with", name=name, category=cat, loc=loc, other=others[0])
+                            if others else texts.T("fact_work_done", name=name, category=cat, loc=loc))
+                    self.record_fact(facts_mod.make(
+                        "work_completed", aid, text, at, other=others[0] if others else "",
+                        source=f"work:{obj.get('work')}",
+                        meta={"title": name, "category": obj.get("category", ""),
+                              "content": (work or {}).get("content", "")[:200]}))
+            elif verb == "work_failed" and actor is not None:
+                key = ("fact_work_nostart" if b.get("detail", "").startswith("nostart")
+                       else "fact_work_derelict" if b.get("detail") == "derelict" else "fact_work_failed")
+                for aid in obj.get("authors") or [actor.id]:
+                    self.record_fact(facts_mod.make(
+                        "work_failed", aid, texts.T(key, name=name), at,
+                        source=f"work:{obj.get('work') or name}:{b.get('detail', '')}:{at // DAY_MIN}",
+                        meta={"title": name}))
+            elif verb == "skill_up" and actor is not None:
+                skill, n = texts.skill_name(name), b.get("detail", "")
+                text = (texts.T("fact_skill_taught", skill=skill, n=n, other=target.id) if target is not None
+                        else texts.T("fact_skill", skill=skill, n=n))
+                self.record_fact(facts_mod.make(
+                    "skill_learned", actor.id, text, at, other=target.id if target else "",
+                    source=f"skill:{name}:{n}", meta={"title": f"{skill} {n}", "skill": name, "level": n}))
+            elif verb in ("work_sold", "work_gifted") and actor is not None and target is not None:
+                self.record_fact(facts_mod.make(
+                    verb, actor.id, texts.T(f"fact_{verb}", name=name, other=target.id), at, other=target.id,
+                    source=f"{verb}:{name}:{at // DAY_MIN}", meta={"title": name}))
+            elif verb == "menu_added" and actor is not None:
+                self.record_fact(facts_mod.make(
+                    "shop_menu", actor.id, texts.T("fact_menu", name=name, loc=loc), at,
+                    source=f"menu:{loc}:{name}", meta={"title": name}))
+
+    def _settle_works(self) -> None:
+        """The day's turn for works: one left untouched too long goes derelict; a
+        finished thing for sale may find a buyer; a placed piece lifts its place; a
+        work whose content could not be written yesterday is asked again."""
+        day = self.now // DAY_MIN + 1
+        for w in works_mod.stale(self.world, day):
+            works_mod.fail(self.world, w, "derelict", self.now)
+            self._emit_work(w)
+            self._work_beats([{"verb": "work_failed", "actor": w["authors"][0], "location": w["location"],
+                               "text": w["name"], "detail": "derelict",
+                               "obj": {"work": w["id"], "authors": list(w["authors"])}}])
+        beats = works_mod.daily(self.world, day, self.now, self.run_seed)
+        self._work_beats(beats)
+        for w in self.world.works:
+            if w["status"] == "finishing":
+                self._finish_work(w)
+            elif w["status"] in ("sold", "gifted") and any(u.get("day") == day for u in w["uses"]):
+                self._emit_work(w)
 
     def _roll_meetups(self) -> None:
         """Once a day, residents may arrange to meet a friend later today (live only; see
@@ -980,6 +1135,10 @@ class SimulationEngine:
                         self.request_chapter_close(agent, "completed", "landmark", done.get("text", ""))
                     # The world fact settles the "will I ever finish it?" worry.
                     self._resolve_landmark_worries(agent, done.get("text", ""))
+            if decision.action == "make":      # hours actually spent making, at the work's place
+                ready = works_mod.advance(self.world, agent, decision.duration, self.now)
+                if ready is not None:
+                    self._finish_work(ready)
             if decision.action == "move":
                 self._interrupt_colocated(agent)
 
@@ -1198,6 +1357,9 @@ class SimulationEngine:
             for ev in romance_events:  # a confession that just resolved (accepted -> dating, or turned down)
                 self._publish_romance(ev, minute=init)
             for beat in beats:         # read off the lines: a promise made, a walk-out
+                if beat["verb"] in WORK_VERBS:
+                    self._work_beats([beat], minute=init + len(turns))
+                    continue
                 self._publish("action", beat["verb"], actor=self.world.agents.get(beat["actor"]),
                               target=self.world.agents.get(beat["target"]),
                               location_id=beat.get("location", ""), minute=init + len(turns))
