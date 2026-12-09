@@ -115,9 +115,10 @@ def material(agent: "Agent", world: "World", decisions, day: int) -> dict:
     places = [res("{loc:" + lid + "}") for lid, loc in world.locations.items()
               if loc.kind != "home" or lid == agent.home]
     from . import actions as actions_mod
+    from . import facts as facts_mod
     objects = []
     for lid in world.locations:
-        for line in actions_mod.scene_lines(world, lid, day_start):
+        for line in actions_mod.scene_lines(world, lid, day_start, agent):
             objects.append(f"{line} ({res('{loc:' + lid + '}')})")
     did = [res(m.text) for m in agent.memory.items
            if "action" in (m.tags or []) and m.minute >= day_start - 7 * DAY][-4:]
@@ -127,6 +128,7 @@ def material(agent: "Agent", world: "World", decisions, day: int) -> dict:
         "off": off_today(agent, world, day)
                or not any(act == "work" for _, _, act, _ in routine_segments(agent, day)),
         "mood": mood_mod.describe(agent, world),
+        "facts": [res(t) for t in facts_mod.for_prompt(world, agent.id)],
         "duty": _duty(agent), "usual": usual, "yesterday": yesterday, "talked": talked,
         "wishes": wishes, "chapter": chapter, "people": people, "tense": tense,
         "promise": promise, "places": places, "money": int(agent.state.money),

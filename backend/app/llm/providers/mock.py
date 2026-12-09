@@ -135,6 +135,9 @@ class MockProvider(LLMProvider):
                           "requirements": [{"kind": "talk_count", "target": who, "threshold": 3}]}
             else:
                 parsed = {"no_wish": True, "reason": "nothing outside the routine to reach for"}
+        elif "task: fact_redo" in prompt:
+            # The gate only asks about a proposal that already resembles a done thing.
+            parsed = {"redo": True}
         elif "task: chapter_closure" in prompt:
             # Deterministic closure reflection: a first-person line toned by the
             # outcome, a residue, and the first listed memory id as its reference.

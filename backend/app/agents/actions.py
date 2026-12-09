@@ -136,15 +136,54 @@ def objects_at(world: "World", location: str) -> list[dict]:
     return here[-pacing.OBJECTS_PER_PLACE:]
 
 
-def scene_lines(world: "World", location: str, now: int) -> list[str]:
-    """Objects as a scene shows them -- by age, so a fresh one reads as new."""
+def mark_seen(agent: "Agent", obj_id: str, now: int) -> None:
+    """This resident has now come across the thing (when, so "new to me" can wear off)."""
+    seen = agent.state.object_seen_at
+    seen.setdefault(obj_id, int(now))
+    if obj_id not in agent.state.seen_objects:
+        agent.state.seen_objects.append(obj_id)
+    if len(seen) > 400:
+        for k in sorted(seen, key=seen.get)[:-400]:
+            del seen[k]
+
+
+def new_to(agent: "Agent | None", o: dict, now: int) -> bool:
+    """Is this object news to this resident? It is until a day after they first came
+    across it -- however long it has been lying there. (No viewer: nobody's news.)"""
+    if agent is None:
+        return False
+    at = agent.state.object_seen_at.get(o["id"])
+    if at is None:
+        return o["id"] not in agent.state.seen_objects      # seen before timestamps were kept: old
+    return now - at < DAY
+
+
+def scene_lines(world: "World", location: str, now: int, viewer: "Agent | None" = None) -> list[str]:
+    """Objects as a scene shows them to ``viewer``: one they have not come across
+    before reads as newly left; one they already know is simply there."""
     out = []
     for o in objects_at(world, location)[-3:]:
-        age = (now - int(o.get("born_minute", now))) // DAY
         name = object_phrase(o)
         # a thing left is new, not "finished" -- a landmark's wording does not fit it
-        out.append(texts.T("obj_new", name=name) if age < pacing.FRESH_DAYS else name)
+        out.append(texts.T("obj_new", name=name) if new_to(viewer, o, now) else name)
     return out
+
+
+def existing_target(world: "World", location: str, act: dict) -> dict | None:
+    """The thing already in this place that the action is done TO (straightened,
+    watered, mended) rather than made: an object, not a note or notice, whose name
+    the action's own words mostly contain. Newest match wins."""
+    leaves = act.get("leaves")
+    said = f"{act.get('what', '')} {leaves.get('item', '') if isinstance(leaves, dict) else (leaves or '')}"
+    grams = set(texts.cjk_bigrams(said)) | texts.word_set(said)
+    for o in reversed(objects_at(world, location)):
+        if o.get("kind") in WRITTEN_KINDS or o.get("recipient"):
+            continue
+        item = str(o.get("item") or "")
+        mine = set(texts.cjk_bigrams(item)) | {w for w in texts.word_set(item) if len(w) > 2}
+        if len(mine) >= 2 and len(mine & grams) / len(mine) >= pacing.OBJECT_TEND_OVERLAP:
+            return o
+    return None
 
 
 def failure_reason(agent: "Agent", world: "World", act: dict, now: int) -> str:
@@ -215,7 +254,13 @@ def land(agent: "Agent", world: "World", act: dict, now: int) -> tuple[dict, dic
                                 text=texts.T("action_self", loc=loc, what=act["what"])))
     obj = None
     left = parse_leaves(act.get("leaves"), act["what"])
-    if left:
+    tended = None if act.get("recipient") else existing_target(world, loc, act)
+    if tended is not None:
+        # Done TO a thing that is already here: its own record grows; nothing new appears.
+        tended.setdefault("tended", []).append({"by": agent.id, "minute": now, "what": act["what"]})
+        del tended["tended"][:-20]
+        mark_seen(agent, tended["id"], now)
+    elif left:
         obj = {"id": uuid.uuid4().hex[:10], "location": loc, "creator": agent.id, **left,
                "born_minute": now,
                "recipient": act.get("recipient", ""), "note": act["what"] if act.get("recipient") else ""}
@@ -223,7 +268,7 @@ def land(agent: "Agent", world: "World", act: dict, now: int) -> tuple[dict, dic
         world.objects.append(obj)
         agent.memory.add(MemoryItem(minute=now, importance=5, kind="reflection", tags=["action"],
                                     text=texts.T("action_left", loc=loc, what=object_phrase(obj))))
-        agent.state.seen_objects.append(obj["id"])
+        mark_seen(agent, obj["id"], now)
     for other in world.agents.values():         # whoever is there may notice
         if other.id == agent.id or other.state.location != loc or other.state.current_action == "sleep":
             continue
@@ -231,12 +276,14 @@ def land(agent: "Agent", world: "World", act: dict, now: int) -> tuple[dict, dic
             other.memory.add(MemoryItem(minute=now, importance=3, kind="observation",
                                         text=texts.T("action_seen", who=agent.id, loc=loc, what=act["what"])))
             if obj is not None:
-                other.state.seen_objects.append(obj["id"])
+                mark_seen(other, obj["id"], now)
     beat = {"verb": "made_object" if obj else "free_action", "actor": agent.id,
             "target": (obj or {}).get("recipient", ""),
             "location": loc, "text": obj["content"] if obj else act["what"],
             "detail": act["what"],
             "obj": {k: obj[k] for k in ("kind", "item", "content")} if obj else None}
+    if tended is not None:
+        beat["tended"] = dict(tended)          # the engine writes the object's grown record
     return beat, obj
 
 
@@ -248,7 +295,7 @@ def notice_objects(agent: "Agent", world: "World", now: int) -> None:
     for o in objects_at(world, agent.state.location):
         if o["id"] in seen or o.get("creator") == agent.id:
             continue
-        seen.append(o["id"])
+        mark_seen(agent, o["id"], now)
         if o.get("recipient") == agent.id:
             agent.memory.add(MemoryItem(minute=now, importance=5, kind="observation", tags=["delivery"],
                                         text=texts.T("found_for_me", who=o["creator"], loc=o["location"],

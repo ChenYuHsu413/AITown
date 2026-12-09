@@ -114,6 +114,7 @@ TASK_TIERS: dict[str, str] = {
     "life_goal_update": "smart",
     "chapter_closure": "smart",   # rare (once per closed chapter); see agents/chapters.py
     "wish_generation": "smart",   # rare (an interlude ending, or a slow ordinary roll)
+    "fact_redo": "normal",        # the wish gate's one yes/no: a redo of something already done?
 }
 
 

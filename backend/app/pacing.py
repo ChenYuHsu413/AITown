@@ -126,3 +126,10 @@ RECONCILE_MAX_P = _num("RECONCILE_MAX_P", 0.6)
 RECONCILE_COOLDOWN_DAYS = _num("RECONCILE_COOLDOWN_DAYS", 4, int)
 RECONCILE_SENTIMENT = _num("RECONCILE_SENTIMENT", 0.5)          # both sides' own sentiment at/above this
 RECONCILE_CONFLICT_SIGNAL = _num("RECONCILE_CONFLICT_SIGNAL", 0.4)   # and neither side's friction at/above this
+
+
+# ---- the fact ledger (agents/facts.py) ----
+FACTS_PROMPT_CAP = _num("FACTS_PROMPT_CAP", 8, int)             # settled facts carried into one prompt
+FACT_SUSPECT_SIMILARITY = _num("FACT_SUSPECT_SIMILARITY", 0.35)  # a proposed wish this close to a done thing is judged
+FACT_REDO_SIMILARITY = _num("FACT_REDO_SIMILARITY", 0.75)        # ... and this close is a redo even with no judge
+OBJECT_TEND_OVERLAP = _num("OBJECT_TEND_OVERLAP", 0.6)           # share of a thing's name an action must contain to be done TO it

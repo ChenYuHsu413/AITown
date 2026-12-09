@@ -140,6 +140,7 @@ async def main() -> None:
         print(f"  {r['agent']:<10} {r['key']:<24} p={r['p']:.2f} roll={r['roll']:.2f} after {r['days_eligible']}d")
     print("friendship before:", before)
     print("friendship after: ", friendship_hist(world))
+    print("fact ledger:", len(world.facts), dict(collections.Counter(f["kind"] for f in world.facts)))
     print("all verbs:", dict(sorted(verbs.items(), key=lambda kv: -kv[1])))
     extra = getattr(engine, "rehearsal_summary", None)
     if callable(extra):

@@ -469,6 +469,7 @@ class Sim:
         self.engine.on_wish_record = p.on_wish          # wish ledger (seeded / ended rows)
         self.engine.on_wish_attempt = p.on_wish_attempt  # generation ledger (every attempt)
         self.engine.on_public_object = p.on_public_object  # things residents left in public places
+        self.engine.on_fact = p.on_fact                    # the fact ledger
         self.engine.narrative.on_digest = p.on_digest      # one sentence per closed day
         self.engine.narrative.on_rel_deltas = p.on_rel_deltas   # the day's relationship moves
         self.engine.set_run_seed(p.run_id)              # stable wish-drive dice for this run
@@ -1860,6 +1861,19 @@ async def digests(run_id: str = "", day_from: int = 1, day_to: int = 10 ** 6) ->
         rows = [d for d in sim.engine.narrative.digests if day_from <= d["day"] <= day_to]
         rid = ""
     return JSONResponse({"run_id": rid, "digests": rows, "today": sim.engine.now // DAY_MIN + 1})
+
+
+@app.get("/api/facts")
+async def facts(run_id: str = "", subject: str = "", kind: str = "") -> JSONResponse:
+    """The fact ledger (agents/facts.py), oldest first; filter by resident and kind.
+    The live run answers from the world itself; another run from the database."""
+    assert sim is not None
+    if run_id and sim.persistence is not None and run_id != sim.persistence.run_id:
+        rows = await sim.persistence.facts(run_id, subject, kind)
+    else:
+        rows = [dict(f) for f in sim.world.facts
+                if (not subject or f["subject"] == subject) and (not kind or f["kind"] == kind)]
+    return JSONResponse({"facts": rows, "today": sim.engine.now // DAY_MIN + 1})
 
 
 @app.get("/api/day/{day}")

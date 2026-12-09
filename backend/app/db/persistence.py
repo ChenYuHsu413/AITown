@@ -29,7 +29,7 @@ from ..llm.embeddings import EmbeddingProvider, MockEmbedding
 from ..llm.usage import LLMCall
 from ..simulation.engine import Event
 from .models import (
-    Base, ChapterRow, DailyDigest, EventRow, LLMCallRow, MemoryRow, PublicObject, RelationshipDelta, SimulationRun,
+    Base, ChapterRow, DailyDigest, EventRow, FactRow, LLMCallRow, MemoryRow, PublicObject, RelationshipDelta, SimulationRun,
     SnapshotArchive, TranslationCacheRow, WishAttemptRow, WishRow, WorldSnapshot,
 )
 from .url import normalize
@@ -79,6 +79,11 @@ class _DigestWrite:
 @dataclass
 class _ObjectWrite:
     row: dict          # PublicObject columns -- append-only
+
+
+@dataclass
+class _FactWrite:
+    row: dict          # FactRow columns -- upserted on id
 
 
 @dataclass
@@ -140,6 +145,8 @@ class Persistence:
                 await conn.execute(sql_text(
                     f"ALTER TABLE public_objects ADD COLUMN IF NOT EXISTS {col} {ddl} NOT NULL DEFAULT ''"))
             await conn.execute(sql_text("ALTER TABLE events ADD COLUMN IF NOT EXISTS obj JSONB"))
+            # An object that is tended keeps a record of it (rows are otherwise unchanged).
+            await conn.execute(sql_text("ALTER TABLE public_objects ADD COLUMN IF NOT EXISTS tended JSONB"))
             await self._migrate_wishes(conn)
 
         resumed = False
@@ -265,6 +272,10 @@ class Persistence:
         """Queue one public object (append-only). Non-blocking."""
         self._queue.put_nowait(_ObjectWrite(dict(obj)))
 
+    def on_fact(self, fact: dict) -> None:
+        """Queue one fact-ledger row (upserted on id). Non-blocking."""
+        self._queue.put_nowait(_FactWrite(dict(fact)))
+
     def on_wish_attempt(self, row: dict) -> None:
         """Queue one generation-attempt row. Append-only: a declined or gate-rejected
         attempt is exactly the row worth keeping. Non-blocking."""
@@ -332,14 +343,27 @@ class Persistence:
                     await s.execute(stmt)
                 elif isinstance(item, _ObjectWrite):
                     o = item.row
-                    s.add(PublicObject(
+                    row = dict(
                         id=str(o["id"]), run_id=self.run_id, location=str(o.get("location", "")),
                         creator=str(o.get("creator", "")), description=str(o.get("description", "")),
                         kind=str(o.get("kind", "")), item=str(o.get("item", "")),
                         content=str(o.get("content", "")),
                         recipient=str(o.get("recipient", "")),
                         born_minute=int(o.get("born_minute", 0)),
-                        born_day=int(o.get("born_minute", 0)) // (24 * 60) + 1))
+                        born_day=int(o.get("born_minute", 0)) // (24 * 60) + 1,
+                        tended=list(o.get("tended") or []) or None)
+                    # made once; written again only when someone tends it
+                    await s.execute(pg_insert(PublicObject).values(**row).on_conflict_do_update(
+                        index_elements=[PublicObject.id], set_={"tended": row["tended"]}))
+                elif isinstance(item, _FactWrite):
+                    f = item.row
+                    row = dict(id=str(f["id"]), run_id=self.run_id, day=int(f.get("day", 0)),
+                               minute=int(f.get("minute", 0)), kind=str(f.get("kind", ""))[:24],
+                               subject=str(f.get("subject", "")), other=str(f.get("other", "")),
+                               text=str(f.get("text", "")), source=str(f.get("source", ""))[:80],
+                               meta=dict(f.get("meta") or {}) or None)
+                    await s.execute(pg_insert(FactRow).values(**row).on_conflict_do_update(
+                        index_elements=[FactRow.id], set_={k: v for k, v in row.items() if k != "id"}))
                 elif isinstance(item, _AttemptWrite):
                     row = {k: v for k, v in item.row.items()
                            if k in WishAttemptRow.__table__.columns and k != "id"}
@@ -610,6 +634,19 @@ class Persistence:
                                           DailyDigest.day <= day_to)
                 .order_by(DailyDigest.day))).scalars().all()
             return [{"day": r.day, "text": r.text, "refs": r.refs or []} for r in rows]
+
+    async def facts(self, run_id: str | None = None, subject: str = "", kind: str = "") -> list[dict]:
+        """The fact ledger of one run (the live one by default), oldest first."""
+        rid = run_id or self.run_id
+        async with self.session() as s:
+            q = select(FactRow).where(FactRow.run_id == rid)
+            if subject:
+                q = q.where(FactRow.subject == subject)
+            if kind:
+                q = q.where(FactRow.kind == kind)
+            rows = (await s.execute(q.order_by(FactRow.minute, FactRow.id))).scalars().all()
+            return [{"id": r.id, "day": r.day, "minute": r.minute, "kind": r.kind, "subject": r.subject,
+                     "other": r.other, "text": r.text, "source": r.source, "meta": r.meta or {}} for r in rows]
 
     async def relationship_history(self, a: str, b: str, run_id: str | None = None) -> list[dict]:
         """Both directions of one pair, day by day (only the days something moved)."""

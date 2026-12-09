@@ -345,6 +345,7 @@ def dialogue_turn_prompt(ctx: dict, history: list[dict], turn_no: int, max_turns
     hint = local_pronoun_hint([me, other, ctx.get("card", ""), *(ctx.get("memories") or []),
                                *(ctx.get("recent") or []), *(ctx.get("wishes") or []),
                                *(ctx.get("private") or []), *(ctx.get("intents") or []),
+                               *(ctx.get("facts") or []),
                                *(t.get("text", "") for t in history)])
     if hint:
         lines.append(hint)
@@ -365,6 +366,9 @@ def dialogue_turn_prompt(ctx: dict, history: list[dict], turn_no: int, max_turns
         lines.append(f"What you remember about {other}:\n" + "\n".join(f"- {m}" for m in ctx["memories"]))
     if ctx.get("recent"):
         lines.append("Lately on your mind:\n" + "\n".join(f"- {m}" for m in ctx["recent"]))
+    if ctx.get("facts"):
+        lines.append("Already settled in your life (these have happened -- speak from them, never as "
+                     "if they were still to come):\n" + "\n".join(f"- {x}" for x in ctx["facts"]))
     if ctx.get("wishes"):
         lines.append("What you want right now (your own; nobody else knows unless you say it):\n"
                      + "\n".join(f"- {w}" for w in ctx["wishes"]))
@@ -445,6 +449,9 @@ def day_plan_prompt(agent: "Agent", mat: dict) -> list[dict]:
         if mat.get("talked"):
             y += "\nYou talked with: " + ", ".join(mat["talked"]) + "."
         lines.append(y)
+    if mat.get("facts"):
+        lines.append("Already settled in your life (these have happened; today builds on them, it does "
+                     "not redo them):\n" + "\n".join(f"- {x}" for x in mat["facts"]))
     if mat.get("wishes"):
         lines.append("What you want right now:\n" + "\n".join(f"- {w}" for w in mat["wishes"]))
     if mat.get("chapter"):
@@ -763,7 +770,11 @@ def wish_generation_prompt(agent: "Agent", material: dict, rejection: str = "") 
         "'People they never regularly cross paths with' below). Working, resting and earning "
         "are what their week is already made of and can never be the thing that makes it new.\n"
         "3. It repeats a wish they have held before, or one someone else in town is carrying "
-        "right now. Want something that is actually theirs and actually next.\n\n"
+        "right now. Want something that is actually theirs and actually next.\n"
+        "4. It redoes something already established. 'Already settled in their life' below is the "
+        "record of what has HAPPENED: a wish completed, a work finished, a thing learned. A new "
+        "wish is built on that record -- the next step after it (further, deeper, with someone "
+        "new, somewhere new) -- and never the same thing again in other words.\n\n"
         "Prefer the small and specific over the grand and vague. A wish that reaches toward "
         "one person or one place beats one that gestures at a whole life."
         + knowledge_roster()
@@ -782,6 +793,8 @@ def wish_generation_prompt(agent: "Agent", material: dict, rejection: str = "") 
         f"People they never regularly cross paths with: {strangers}\n\n"
         f"Already holding (scale in brackets):\n{holding}\n"
         f"{done}"
+        + ("Already settled in their life (the record; build on it, do not redo it):\n"
+           + "".join(f"  - {t}\n" for t in material["facts"]) if material.get("facts") else "")
         + ("Things they did lately, of their own accord:\n"
            + "".join(f"  - {t}\n" for t in material["my_actions"]) if material.get("my_actions") else "")
         + ("Things people have left around town:\n"
@@ -790,6 +803,23 @@ def wish_generation_prompt(agent: "Agent", material: dict, rejection: str = "") 
         f"{feedback}"
     )
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+
+def fact_redo_prompt(done_day: int, done_text: str, title: str, statement: str) -> list[dict]:
+    """One yes/no judgement for the wish gate (decision.grow_wish): is a proposed wish
+    only a redo of something already on the record? Structured output only -- no free
+    text comes back, so nothing here is ever shown or remembered."""
+    return [
+        {"role": "system", "content": (
+            "You judge one thing about a character in a life simulation: is a newly proposed wish "
+            "merely a REDO of something they have already done, or a genuine NEXT STEP that builds on "
+            "it? A next step asks for something further -- deeper, a new stage, a different person or "
+            "place, a larger version. A redo would already be satisfied by what happened. "
+            'Respond ONLY with JSON: {"redo": true|false}. Task: fact_redo.')},
+        {"role": "user", "content": (
+            f"Already done (Day {done_day}): {done_text}\n"
+            f"Proposed wish: {title} -- {statement}")},
+    ]
 
 
 def translate_prompt(text: str, owner: str = "", owner_gender: str = "") -> list[dict]:

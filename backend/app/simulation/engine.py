@@ -26,6 +26,7 @@ from ..agents import chapters as chapters_mod
 from ..agents import transitions as transitions_mod
 from .. import pacing
 from ..agents import dayplan as dayplan_mod
+from ..agents import facts as facts_mod
 from ..agents import mood as mood_mod
 from ..agents import texts
 from ..agents import wishes as wishes_mod
@@ -335,6 +336,7 @@ class SimulationEngine:
         self.action_stats = {"free_action": 0, "made_object": 0, "action_failed": 0, "objects": 0}
         self.life_table: list[dict] = []     # the last settlement's life-event dice (agents/life.py)
         self.on_public_object: Callable[[dict], None] | None = None   # public_objects ledger
+        self.on_fact: Callable[[dict], None] | None = None            # the fact ledger (agents/facts.py)
         self._reflect_sem = asyncio.Semaphore(REFLECT_MAX_CONCURRENT)
         # Dialogue patient-retry observability (surfaced at /api/usage as proof the
         # retry is doing its job). ``retried`` = conversations that failed the first
@@ -440,6 +442,19 @@ class SimulationEngine:
         ev.tier = self.narrative.tier_for(ev)
         self.bus.publish(ev)
         self.narrative.observe(ev)
+        for fact in facts_mod.from_event(ev):      # an event that is itself a settled fact
+            self.record_fact(fact)
+
+    def record_fact(self, fact: dict) -> bool:
+        """Put a fact on the record (once): the world's ledger, then the database's."""
+        if not facts_mod.add(self.world, fact):
+            return False
+        if self.on_fact is not None:
+            try:
+                self.on_fact(dict(fact))
+            except Exception as err:       # the record must never break the thing it records
+                print(f"[facts] write failed: {err!r}", flush=True)
+        return True
 
     # Conversation-borne beats (confide/confront) carry a time window so the UI can
     # pull the actual dialogue lines said around them from /api/history.
@@ -851,6 +866,9 @@ class SimulationEngine:
                      + (f" ({reason})" if reason else "")))
             self._publish("system", "transition", actor=agent,
                           location_id=agent.state.location, text=tid, detail=reason or tmpl.label_text())
+            self.record_fact(facts_mod.make(
+                "transition", agent.id, texts.T("fact_transition", what=self._transition_note(tid, False)),
+                self.now, source=f"transition:{tid}:{self.now // DAY_MIN}", meta={"transition": tid}))
             # A life change that makes the current pursuit moot (a job-themed chapter
             # vs quit/take-job/freelance) closes that chapter as completed.
             if chapters_mod.goal_matches_chapter(agent.chapter, *tmpl.clears_goal):
@@ -901,6 +919,8 @@ class SimulationEngine:
 
         decision = await self.decisions.decide(agent, self.world, obs, self.now)
         for beat in self.decisions.drain_outbox():     # a promise that came to nothing, a free action
+            if beat.get("tended") and self.on_public_object is not None:
+                self.on_public_object(dict(beat.pop("tended")))     # an existing thing's record grew
             if beat["verb"] == "__object__":            # a public object came into the world
                 self.action_stats["objects"] += 1
                 kinds = self.action_stats.setdefault("objects_by_kind", {})
@@ -947,6 +967,10 @@ class SimulationEngine:
                         "action", "landmark_done", actor=agent,
                         location_id=done["location"], text=done["text"],
                     )
+                    self.record_fact(facts_mod.make(
+                        "work_completed", agent.id,
+                        texts.T("fact_landmark", lid=done.get("id", ""), loc=done["location"]), self.now,
+                        source=f"landmark:{done.get('id', '')}", meta={"title": done.get("text", "")}))
                     # Finishing the installation opens Aisi up a little (romance hook).
                     agent.profile.romantic_inclination = max(agent.profile.romantic_inclination, 0.50)
                     # The finished piece closes the creator's pursuit chapter (this must
@@ -1344,6 +1368,7 @@ class SimulationEngine:
         self.wish_stats[status] = self.wish_stats.get(status, 0) + 1
         mood_mod.nudge(agent, pacing.MOOD_WISH.get(status, 0.0), texts.T(f"note_wish_{status}"))
         self._emit_wish_record(wish)
+        self.record_fact(facts_mod.wish_fact(agent.id, wish, status, self.now))
         # Content-free public beat: the outcome is visible, the intention is not.
         self._publish("system", "wish_closed", actor=agent,
                       location_id=agent.state.location, text=status)
@@ -1487,8 +1512,13 @@ class SimulationEngine:
             mood_mod.nudge(agent, pacing.MOOD_WISH.get(record.outcome, 0.0),
                            texts.T(f"note_wish_{record.outcome}"))
             self._emit_wish_record(linked)
+            self.record_fact(facts_mod.wish_fact(agent.id, linked, record.outcome, at))
             self._publish("system", "wish_closed", actor=agent,
                           location_id=agent.state.location, text=record.outcome, minute=at)
+        if title and record.chapter.get("chapter_type") == "pursuit":
+            self.record_fact(facts_mod.make(
+                "chapter_closed", agent.id, texts.T(f"fact_chapter_{record.outcome}", title=title), at,
+                source=f"chapter:{chapter.id}", meta={"title": title, "outcome": record.outcome}))
         self._emit_chapter_record(agent, record=record)
         self._emit_chapter_record(agent, chapter=agent.chapter)   # the interlude, ledger only
         self._event_snapshot("chapter_closed")   # after the ledger: the page is fully turned

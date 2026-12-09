@@ -1065,6 +1065,7 @@ def generation_material(agent: "Agent", world: "World", day: int, residue: str =
     """Everything the reflection is allowed to build a wish out of, assembled by
     rules. Biography first: those lines are the sediment of the life so far, and they
     are what makes one chapter follow from another instead of restarting."""
+    from . import facts as facts_mod
     from .actions import object_phrase as _object_phrase
     biography = [{"id": memory_id(agent.id, m), "text": m.text}
                  for m in agent.memory.items if m.kind == "biography"]
@@ -1103,6 +1104,9 @@ def generation_material(agent: "Agent", world: "World", day: int, residue: str =
         "active_wishes": [{"title": w.title, "statement": w.statement, "scale": w.scale}
                           for w in active_wishes(agent)],
         # Wishes they saw through lately: a new one may be their sequel, and should know it.
+        # What is already on the record for this life (agents/facts.py): a new wish is
+        # measured against it.
+        "facts": facts_mod.for_prompt(world, agent.id),
         "recent_completed": [{"title": w.title, "ended_on": w.ended_on}
                              for w in recent_wishes(agent, day) if w.status == "completed"],
         "personality": dict(agent.profile.personality),

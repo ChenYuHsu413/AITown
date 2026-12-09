@@ -334,9 +334,10 @@ class Objects(unittest.TestCase):
             actions_mod.notice_objects(jiji, world, DAY0 + 120)
         seen = [m for m in jiji.memory.items if "chalk sketch" in m.text]
         self.assertEqual(len(seen), 1)
-        lines = actions_mod.scene_lines(world, "park", DAY0 + 60)
+        # new to the one who just came across it; a day on, it is simply there
+        lines = actions_mod.scene_lines(world, "park", DAY0 + 90, jiji)
         self.assertEqual(lines, [texts.T("obj_new", name="a chalk sketch by the pond")])
-        self.assertEqual(actions_mod.scene_lines(world, "park", DAY0 + 30 * DAY_MIN),
+        self.assertEqual(actions_mod.scene_lines(world, "park", DAY0 + 2 * DAY_MIN, jiji),
                          ["a chalk sketch by the pond"])
         lengyue = world.agents["lengyue"]
         lengyue.state.location = "park"

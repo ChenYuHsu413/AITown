@@ -68,7 +68,13 @@ if TYPE_CHECKING:
 #   v15 -> v16: free actions -- the world's public objects, and seen_objects /
 #             the plan's actions in the agent state. Absent on a v15 snapshot: no
 #             objects yet, nothing seen.
-SCHEMA_VERSION = 16
+#   v16 -> v17: the living town -- rule-triggered life events and changing
+#             relationships (eligible_since / pending_* / lives_with / status ride the
+#             state dict, estranged rides the relationship dict), the fact ledger
+#             (`facts`), and objects that remember being tended. Absent on a v16
+#             snapshot: nothing pending, nobody estranged, an empty ledger (see
+#             scripts/backfill_facts.py).
+SCHEMA_VERSION = 17
 
 
 # ---- capture -------------------------------------------------------------
@@ -95,6 +101,7 @@ def capture(engine: "SimulationEngine", world: "World", decisions: "DecisionEngi
         },
         "active_effects": [dict(e) for e in world.active_effects],
         "objects": [dict(o) for o in world.objects],
+        "facts": [dict(f) for f in world.facts],
         "dialogue": {"day": decisions._dialogue_day, "count": decisions._dialogues_today},
         "chronicle": [dict(c) for c in engine.chronicle[-200:]],
         "narrative": engine.narrative.capture(),
@@ -182,6 +189,10 @@ def restore(payload: dict, engine: "SimulationEngine", world: "World",
         for o in world.objects:  # an object from before the kind/item/content split
             if "kind" not in o:
                 o.update(object_fields(o))
+
+    if "facts" in payload:       # v17+; older snapshots: an empty ledger
+        world.facts = [dict(f) for f in (payload.get("facts") or [])
+                       if isinstance(f, dict) and f.get("subject") and f.get("text")]
 
     dialogue = payload.get("dialogue") or {}
     if "day" in dialogue:

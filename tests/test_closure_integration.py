@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import unittest
 
 os.environ["AI_TOWN_LIVE"] = "0"
@@ -113,9 +114,14 @@ class ClosureFlow(unittest.TestCase):
         # Turn by turn, the probe records her seat only (plan.preview) -- her partner's
         # card and memories never enter her prompt. The scene lines (the place and what
         # stands there) are the setting, not her context, so they're left out.
+        # Nor is the fact ledger's block ("Already settled in your life"): that is the
+        # record that it HAPPENED, carried on purpose so nobody sets out to redo it --
+        # the opposite of the live pursuit this metric watches fade.
+        settled = re.compile(r"^- (day \d+: i |第\d+天:我)")
+
         def own_half(txt: str) -> str:
             return "\n".join(l for l in txt.lower().split("\n")
-                             if not l.startswith(("scene:", "nearby:")))
+                             if not l.startswith(("scene:", "nearby:")) and not settled.match(l))
 
         def rate(ps):
             return (sum(1 for _, _, txt in ps if "installation" in own_half(txt)) / len(ps)) if ps else 0.0

@@ -38,6 +38,7 @@ from . import actions as actions_mod
 from . import bonds as bonds_mod
 from . import chapters as chapters_mod
 from . import dayplan as dayplan_mod
+from . import facts as facts_mod
 from . import life as life_mod
 from . import mood as mood_mod
 from . import romance as romance_mod
@@ -1555,7 +1556,7 @@ class DecisionEngine:
         at = (day - 1) * 24 * 60                                # the reflection's own day
         for item in material["biography"] + material["memories"]:
             item["text"] = _resolve_placeholders(item["text"], world, at)
-        for key in ("town_objects", "my_actions"):
+        for key in ("town_objects", "my_actions", "facts"):
             material[key] = [_resolve_placeholders(t, world, at) for t in material.get(key) or []]
         rejection = ""
         log = attempts if attempts is not None else []
@@ -1609,6 +1610,11 @@ class DecisionEngine:
                     gate = "wish_novelty_struct"
                     builders.note_gate_reject(gate)
                     rejection = struct[1]
+                elif (redo := await self._established_redo(agent, world, clean, at)) is not None:
+                    gate = "wish_established"                   # gate 3b: already on the record?
+                    builders.note_gate_reject(gate)
+                    rejection = texts.T("fact_redo_reject", day=redo["day"],
+                                        text=_resolve_placeholders(redo["text"], world, at))
                 else:
                     vector = await self.embedder.embed(
                         wishes_mod.novelty_text(clean["statement"], clean["requirements"]))
@@ -1636,6 +1642,34 @@ class DecisionEngine:
                 break
             last_hit = hit
         return None, "gates"
+
+    async def _established_redo(self, agent: Agent, world: World, clean: dict, at: int) -> dict | None:
+        """The "already established" gate. Structure first: the completed thing this
+        proposal most resembles (same doings, or mostly the same words). A near-copy
+        is a redo outright; a resemblance is put to one model judgement (yes/no only);
+        if the judge cannot be reached, only the near-copy rule stands. Returns the
+        fact it collides with, or None."""
+        hit, score = facts_mod.wish_collision(world, agent.id, clean.get("title", ""),
+                                              clean.get("statement", ""), clean.get("requirements") or [])
+        if hit is None or score < pacing.FACT_SUSPECT_SIMILARITY:
+            return None
+        if score >= pacing.FACT_REDO_SIMILARITY:
+            return hit
+        try:
+            res = await self.router.generate(
+                task="fact_redo",
+                messages=builders.fact_redo_prompt(
+                    hit["day"], _resolve_placeholders(hit["text"], world, at),
+                    clean.get("title", ""), clean.get("statement", "")),
+                agent_id=agent.id, sim_minute=at, schema={"type": "object"}, max_tokens=40,
+                validate=lambda r: isinstance(r.parsed, dict) and isinstance(r.parsed.get("redo"), bool),
+                per_call_timeout=30.0, no_floor=True)
+        except builders.RosterNotLoadedError:
+            raise
+        except Exception as err:
+            print(f"[wish] redo judge unavailable for {agent.id} ({err!r}) -- structure alone decides", flush=True)
+            return None
+        return hit if res.parsed.get("redo") else None
 
     # ---- chapter closure: the one LLM call (smart tier, rare) ----------------
 
@@ -1908,10 +1942,8 @@ class DecisionEngine:
         place = world.locations.get(a.state.location)
         place_name = (((place.name_zh or place.name) if texts.zh_native() else place.name)
                       if place else a.state.location)
-        scene = {"time": builders.time_of_day(now), "place": place_name,
-                 "nearby": self._nearby_landmark(world, a.state.location, now),
-                 "objects": [_resolve_placeholders(x, world)
-                             for x in actions_mod.scene_lines(world, a.state.location, now)]}
+        scene = {"time": builders.time_of_day(now), "place": place_name, "location": a.state.location,
+                 "nearby": self._nearby_landmark(world, a.state.location, now)}
         a_intents: list[str] = []
         b_intents: list[str] = []
         a_role = b_role = ""
@@ -2045,7 +2077,12 @@ class DecisionEngine:
             "name": me.name, "partner": other.name,
             "card": builders.character_card(me, speech=True), "mood": mood_mod.describe(me, world),
             "time": scene["time"], "place": scene["place"], "nearby": scene["nearby"],
-            "objects": list(scene.get("objects") or []),
+            # what is lying about, as THIS speaker knows it: news only if it is news to them
+            "objects": ([_resolve_placeholders(x, world)
+                         for x in actions_mod.scene_lines(world, scene["location"], now, me)]
+                        if scene.get("location") else list(scene.get("objects") or [])),
+            "facts": [_resolve_placeholders(x, world, now)
+                      for x in facts_mod.for_prompt(world, me.id, about=(other.id,))],
             "bond": transitions_mod.rel_stage(rel.friendship),
             # Nothing of the romance track reaches a prompt unless both are adults in it.
             "romance": (self._ROMANCE_PHRASE.get(getattr(rel, "romance_stage", "") or "", "")

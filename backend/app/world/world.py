@@ -89,6 +89,8 @@ class World:
         # {"id", "location", "creator", "description", "born_minute"}; the newest
         # OBJECTS_PER_PLACE per place are in the scene, older ones live on in the DB.
         self.objects: list[dict] = []
+        # The fact ledger (agents/facts.py): what has already happened, one dict each.
+        self.facts: list[dict] = []
 
     # ---- world effects (rain / festival) ----------------------------
 

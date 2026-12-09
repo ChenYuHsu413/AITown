@@ -1,6 +1,6 @@
 """Database models (SQLAlchemy 2.0, async).
 
-Twelve tables:
+The tables:
 
     simulation_runs   one row per server boot / script run
     events            structured events (Event Contract v1, verbatim)
@@ -14,6 +14,8 @@ Twelve tables:
     wish_attempts     generation ledger: one row per attempt, however it turned out
     daily_digests     one sentence per closed sim day (narrative layer)
     relationship_deltas  per day, each directed pair whose friendship/trust/conflict moved
+    public_objects    things residents left in public places
+    facts             the fact ledger: what has already happened, one row each
 
 The events table mirrors the Event Contract exactly -- that was the point
 of the structured-events refactor.
@@ -286,9 +288,37 @@ class PublicObject(Base):
     recipient: Mapped[str] = mapped_column(String(32), default="")   # a one-way delivery's addressee
     born_minute: Mapped[int] = mapped_column(Integer, default=0)
     born_day: Mapped[int] = mapped_column(Integer, default=0)
+    # Each time someone tended it (straightened, watered, mended): [{"by","minute","what"}].
+    tended: Mapped[list | None] = mapped_column(JSONB, nullable=True, default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     __table_args__ = (Index("ix_pubobj_run_loc", "run_id", "location"),)
+
+
+class FactRow(Base):
+    """The fact ledger (agents/facts.py): one row per settled fact -- a wish that
+    ended, a chapter closed, a work finished, a relationship changing stage, a life
+    change, someone arriving or leaving. ``text`` is the rule-built sentence (a
+    predicate with no subject); ``source`` names the wish / chapter / work / event it
+    came from. The world snapshot stays the resume source of truth; this table is
+    the queryable history."""
+
+    __tablename__ = "facts"
+
+    id: Mapped[str] = mapped_column(String(16), primary_key=True)
+    run_id: Mapped[str] = mapped_column(String(32), default="")
+    day: Mapped[int] = mapped_column(Integer, default=0)
+    minute: Mapped[int] = mapped_column(Integer, default=0)
+    kind: Mapped[str] = mapped_column(String(24), default="")
+    subject: Mapped[str] = mapped_column(String(32), default="")
+    other: Mapped[str] = mapped_column(String(32), default="")
+    text: Mapped[str] = mapped_column(Text, default="")
+    source: Mapped[str] = mapped_column(String(80), default="")
+    meta: Mapped[dict | None] = mapped_column(JSONB, nullable=True, default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (Index("ix_facts_run_subject", "run_id", "subject"),
+                      Index("ix_facts_run_day", "run_id", "day"))
 
 
 class SnapshotArchive(Base):
