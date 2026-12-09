@@ -1,6 +1,9 @@
 // zh-TW display layer: name tables, placeholder resolver, event phrasing, clock.
 // The tables are the developer's established wording, carried over from the old UI.
+import {reactive} from 'vue';
 
+// The ten the town opened with. Who lives here NOW is PEOPLE (below): people move in,
+// move away and die, so nothing outside this file should assume the cast is these ten.
 export const CAST = ['jiji', 'ange', 'oula', 'lengyue', 'azong', 'xixi', 'aisi', 'xue', 'long', 'kuaizheng'];
 export const NAME_ZH = {jiji:'ㄐㄐ',ange:'安哥',oula:'歐拉',lengyue:'冷月',azong:'阿總',
   xixi:'希希',aisi:'艾斯',xue:'雪',long:'瓏',kuaizheng:'蒯政'};
@@ -10,12 +13,14 @@ const NAME_EN = {jiji:'Jiji',ange:'Ange',oula:'Oula',lengyue:'Lengyue',azong:'Az
 const LOC_ZH = {home_a:'聽雨居',home_b:'望坡樓',cafe:'潮汐咖啡館',office:'川流事務所',park:'螢火公園',
   bakery:'爐心烘焙坊',market:'渡口市場'};
 export const KINDS = {home:'住家',cafe:'咖啡館',office:'辦公室',park:'公園',bakery:'烘焙坊',market:'市場'};
-const ACTIONS = {work:'工作',eat:'用餐',move:'移動',sleep:'睡眠',rest:'休息',idle:'閒置',talk:'交談'};
+const ACTIONS = {work:'工作',eat:'用餐',move:'移動',sleep:'睡眠',rest:'休息',idle:'閒置',talk:'交談',make:'製作'};
 const OCCS = {'Cafe Owner':'咖啡館老闆','Office Worker':'上班族','Doctor':'醫生','Retired Teacher':'退休教師','Art Student':'藝術系學生',
   'Baker':'烘焙師','Postman':'郵差','Market Vendor':'市場攤販','Student':'學生','Retired Nurse':'退休護士',
   'Engineer':'工程師','Freelance Designer':'自由設計師','Retired':'退休',
   'job seeker':'求職中','cafe staff':'咖啡館員工','bakery staff':'烘焙坊員工','freelancer':'自由接案者',
-  'Repair Technician':'修理師傅'};
+  'Repair Technician':'修理師傅',
+  'Job Seeker':'待業中','Gardener':'園丁','Freelancer':'自由接案者','Shop Owner':'店主','Child':'孩子',
+  'Cafe Staff':'咖啡館員工','Bakery Staff':'烘焙坊員工'};
 const TRAITS = {curious:'好奇',friendly:'友善',gossipy:'八卦',quiet:'安靜',loyal:'忠誠',stressed:'焦慮',
   calm:'冷靜',observant:'敏銳',helpful:'樂於助人',wise:'睿智',talkative:'健談',nostalgic:'念舊',
   creative:'有創意',dreamy:'愛幻想','night-owl':'夜貓子',
@@ -50,7 +55,62 @@ export function setPlaces(locations, landmarks) {
   SUBST = null;
 }
 
-export const agentName = (id, fb) => NAME_ZH[id] || fb || id || '';
+// ---- the live roster: everyone the town has ever had (snapshot / tick `people`) ----
+// status: here | away (moved out) | dead. Newborns are family members, not residents.
+export const PEOPLE = reactive({by: {}, ids: [], family: []});
+const coloured = new Set(CAST);
+function hueHex(id) {   // a stable identity colour for someone tokens.css never knew
+  let h = 2166136261; for (const c of id) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); }
+  const hue = (h >>> 0) % 360, s = 0.52, l = 0.5, k = n => (n + hue / 30) % 12, a = s * Math.min(l, 1 - l);
+  const f = n => Math.round(255 * (l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1))))).toString(16).padStart(2, '0');
+  return `#${f(0)}${f(8)}${f(4)}`;
+}
+export function setPeople(list, family) {
+  if (!list) return;
+  const by = {};
+  for (const p of list) {
+    by[p.id] = p;
+    if (!coloured.has(p.id)) { coloured.add(p.id); document.documentElement.style.setProperty(`--r-${p.id}`, hueHex(p.id)); }
+  }
+  const rank = id => { const i = CAST.indexOf(id); return i < 0 ? 100 + (by[id].arrived_day || 0) : i; };
+  const ids = Object.keys(by).sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+  if (ids.join() !== PEOPLE.ids.join() || SUBST_N !== ids.length) SUBST = null;
+  SUBST_N = ids.length;
+  PEOPLE.by = by; PEOPLE.ids = ids; PEOPLE.family = family || [];
+}
+let SUBST_N = 0;
+export const personOf = id => PEOPLE.by[id] || null;
+export const isPerson = id => !!PEOPLE.by[id] || CAST.includes(id);
+// until the first snapshot (or on an old server) the roster is the opening ten
+export const allIds = () => PEOPLE.ids.length ? PEOPLE.ids : CAST;
+export const presentIds = () => PEOPLE.ids.length ? PEOPLE.ids.filter(id => PEOPLE.by[id].status === 'here') : CAST;
+export const statusOf = id => (PEOPLE.by[id] || {}).status || 'here';
+
+export const SITUATION_ZH = {away: '已搬離', dead: '已過世', ill: '生病中', seriously_ill: '重病', mourning: '服喪中',
+  jobless: '待業', newborn: '家有新生兒', child: '孩子', new: '新居民'};
+export const STAGE_ZH = {none: '', crushing: '暗戀', dating: '交往中', partners: '伴侶', ended: '已分手'};
+export const BOND_ZH = {stranger: '生疏', acquaintance: '認識', friend: '朋友', close: '摯友'};
+export const FACT_KIND_ZH = {wish_completed: '願望實現', wish_failed: '願望落空', wish_abandoned: '放下願望',
+  chapter_closed: '人生翻頁', work_completed: '完成作品', work_failed: '作品沒成', work_sold: '賣出作品',
+  work_gifted: '送出作品', shop_menu: '上了菜單', skill_learned: '學會本事', relationship: '關係', cohabit: '同住',
+  transition: '人生轉變', moved_in: '搬來', moved_out: '搬離', illness: '生病', death: '過世', new_life: '新生命',
+  shop_opened: '開店', shop_closed: '歇業', shop_taken: '接手店面'};
+export const FACT_GROUPS = [
+  ['感情與關係', ['relationship', 'cohabit']], ['人生轉變', ['transition', 'chapter_closed']],
+  ['作品與本事', ['work_completed', 'work_failed', 'work_sold', 'work_gifted', 'shop_menu', 'skill_learned']],
+  ['願望', ['wish_completed', 'wish_failed', 'wish_abandoned']],
+  ['人口與店鋪', ['moved_in', 'moved_out', 'illness', 'death', 'new_life', 'shop_opened', 'shop_closed', 'shop_taken']],
+];
+export const SKILL_ZH = {cooking: '料理', coding: '寫程式', crafting: '手作', art: '美術', building: '營造', writing: '寫作'};
+export const WORK_CAT_ZH = {food: '料理', drink: '飲品', program: '程式', tool: '工具', craft: '手作', art: '畫作',
+  decoration: '裝飾', building: '建物', installation: '裝置', writing: '文字', other: '作品'};
+export const WORK_STATUS_ZH = {in_progress: '製作中', finishing: '收尾中', completed: '已完成', sold: '已賣出',
+  gifted: '已送出', failed: '沒做成', abandoned: '擱下了'};
+export const SIZE_ZH = {small: '小件', medium: '中件', large: '大件'};
+export const CAUSE_ZH = {age: '年老', illness: '重病'};
+export const LEAVE_ZH = {jobless: '找不到工作', breakup: '分手之後', low_mood: '長久低落', no_friends: '沒有親近的人'};
+
+export const agentName = (id, fb) => NAME_ZH[id] || (PEOPLE.by[id] && PEOPLE.by[id].name) || fb || id || '';
 export const locName = id => (PLACES[id] && PLACES[id].name_zh) || LOC_ZH[id] || id || '';
 export const locByEn = en => { for (const id in PLACES) if (PLACES[id].name === en) return PLACES[id].name_zh; return en; };
 export const landmarkName = id => LANDMARKS[id] || (id === 'installation' ? '互動光影裝置' : id);
@@ -63,7 +123,7 @@ export const chapterTitle = s => s === PRIVATE_CHAPTER ? '一段不公開的篇�
 // {agent:id} / {loc:id} / {landmark:id} -> zh names. Unknown ids fall through.
 export function resolve(text) {
   return String(text ?? '')
-    .replace(/\{agent:([a-z_]+)\}/g, (_, id) => agentName(id))
+    .replace(/\{agent:([a-z0-9_]+)\}/g, (_, id) => agentName(id))
     .replace(/\{loc:([a-z_]+)\}/g, (_, id) => locName(id))
     .replace(/\{landmark:([a-z_]+)\}/g, (_, id) => landmarkName(id))
     .replace(/\{day:(\d+)\}/g, (_, n) => `第${n}天`);   // a stored day (relative wording is the backend's)
@@ -76,6 +136,7 @@ export function dialogueSubst(text) {
     const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const pairs = [];
     for (const id in NAME_ZH) pairs.push([NAME_EN[id], NAME_ZH[id]]);
+    for (const id of PEOPLE.ids) if (!NAME_ZH[id]) pairs.push([id, PEOPLE.by[id].name]);   // a newcomer's romanised id
     for (const id in PLACES) if (PLACES[id].name && PLACES[id].name_zh) pairs.push([PLACES[id].name, PLACES[id].name_zh]);
     pairs.sort((a, b) => b[0].length - a[0].length);
     SUBST = pairs.map(([en, zh]) => [new RegExp('\\b' + esc(en) + '\\b', 'gi'), zh]);
@@ -108,6 +169,39 @@ export function evText(ev) {
     case 'sleep': return `${a} 在 ${l} 就寢`;
     case 'eat': return `${a} 在 ${l} 用餐`;
     case 'work': return `${a} 在 ${l} 工作`;
+    case 'make': return `${a} 在 ${l} 動手做東西`;
+    // ---- romance and bonds (rolled by rule; the scene is in the conversation) ----
+    case 'proposal_waits': return `${a} 向 ${tg} 提了長久的事,對方還沒準備好`;
+    case 'moved_in': return `${a} 搬去和 ${tg} 一起住在 ${l}`;
+    case 'moved_apart': return `${a} 搬回了 ${l}`;
+    case 'broke_up': return `${a} 和 ${tg} 分手了`;
+    case 'jealous': return `${a} 聽到 ${tg} 的消息,心裡很不是滋味`;
+    case 'estranged': return `${a} 和 ${tg} 鬧翻了,不再往來`;
+    case 'reconciled': return `${a} 和 ${tg} 把話說開,和好了`;
+    case 'reconcile_failed': return `${a} 想和 ${tg} 把話說開,沒有談成`;
+    // ---- works and skills ----
+    case 'work_started': return `${a} 在 ${l} 開始做「${resolve(sp)}」`;
+    case 'work_done': return `${a} 完成了「${resolve(sp)}」`;
+    case 'work_failed': return `${a} 的「${resolve(sp)}」沒有做成`;
+    case 'work_sold': return `${a} 把「${resolve(sp)}」賣給了 ${tg}`;
+    case 'work_gifted': return `${a} 把「${resolve(sp)}」送給了 ${tg}`;
+    case 'menu_added': return `${l} 的菜單多了「${resolve(sp)}」`;
+    case 'skill_up': return tg ? `${a} 跟 ${tg} 學,${SKILL_ZH[sp] || sp}更上手了` : `${a} 的${SKILL_ZH[sp] || sp}更上手了`;
+    case 'collab_joined': return `${a} 答應和 ${tg} 一起做「${resolve(sp)}」`;
+    case 'collab_declined': return `${a} 沒有接下 ${tg} 一起做「${resolve(sp)}」的邀請`;
+    // ---- who lives here ----
+    case 'town_arrived': return `${a} 搬來鎮上了${ev.detail ? '(' + occName(ev.detail) + ')' : ''}`;
+    case 'town_left': return `${a} 搬離了小鎮`;
+    case 'town_returned': return `${a} 回到鎮上了`;
+    case 'fell_ill': return `${a} ${ev.detail === 'serious' ? '病得不輕' : '生病了'}`;
+    case 'recovered': return `${a} 康復了${ev.detail ? '(看過醫生)' : ''}`;
+    case 'died': return `${a} ${ev.detail === 'illness' ? '因病過世了' : '安詳地走了'}`;
+    case 'shop_closed': return a ? `${a} 的 ${l} 歇業了` : `${l} 歇業了`;
+    case 'shop_taken': return `${a} 接手了 ${l}`;
+    case 'shop_opened': return `${a} 在 ${l} 開了自己的店`;
+    case 'laid_off': return `${a} 被 ${l} 請走了`;
+    case 'child_born': return `${a} 和 ${tg} 的孩子出生了${sp ? ':' + sp : ''}`;
+    case 'child_adopted': return `${a} 和 ${tg} 領養了一個孩子${sp ? ':' + sp : ''}`;
     case 'rest': return `${a} 在 ${l} 休息`;
     case 'idle': return `${a} 在 ${l} 閒晃`;
     case 'arrive': return `${a} 前往 ${l}`;
@@ -166,6 +260,14 @@ export function beatShort(ref) {
     confronted: '當面對質', romance_dating: '在一起了', romance_rejected: '告白被婉拒',
     romance_partners: '長長久久', milestone: '關係變化', confide: '吐露心事', leak: '秘密外洩',
     talk_start: '第一次聊天', transition: '人生轉變', landmark_done: '完成作品',
+    proposal_waits: '還沒準備好', moved_in: '搬到一起', moved_apart: '搬回去了', broke_up: '分手', jealous: '吃味',
+    estranged: '鬧翻了', reconciled: '和好了', reconcile_failed: '沒談成',
+    work_started: '開始製作', work_done: '完成作品', work_failed: '沒做成', work_sold: '賣出作品', work_gifted: '送出作品',
+    menu_added: '新菜色', skill_up: '本事長進', collab_joined: '一起做', collab_declined: '沒有加入',
+    town_arrived: '搬來鎮上', town_left: '搬離小鎮', town_returned: '回到鎮上', fell_ill: '生病', recovered: '康復',
+    died: '過世', shop_closed: '歇業', shop_taken: '接手店面', shop_opened: '新店開張', laid_off: '被請走',
+    child_born: '孩子出生', child_adopted: '領養孩子', made_object: '留下東西', stormed_off: '不歡而散',
+    promise_made: '說好見面', promise_missed: '約沒赴成', skipped_work: '沒去上班',
   };
   return {who: b && ref.target ? `${a} · ${b}` : a, what: M[ref.verb] || ref.verb};
 }
@@ -177,6 +279,15 @@ export const CARD_KIND = {
   confronted: {icon:'scale', label:'當面對質', cls:'confront'},
   chapter_closed: {icon:'bookopen', label:'人生翻頁', cls:'chapter'}, chapter_started: {icon:'bookmark', label:'新的篇章', cls:'chapter'},
   romance_dating: {icon:'heart', label:'告白成功', cls:'romance'}, romance_rejected: {icon:'heartoff', label:'告白落空', cls:'romance'},
+  romance_partners: {icon:'ring', label:'長長久久', cls:'romance'}, proposal_waits: {icon:'ring', label:'還沒準備好', cls:'romance'},
+  moved_in: {icon:'home', label:'搬到一起', cls:'romance'}, broke_up: {icon:'heartoff', label:'分手', cls:'romance'},
+  estranged: {icon:'split', label:'鬧翻了', cls:'confront'}, reconciled: {icon:'users', label:'和好了', cls:'chapter'},
+  transition: {icon:'shuffle', label:'人生轉變', cls:'chapter'}, work_done: {icon:'hammer', label:'作品完成', cls:'wish'},
+  town_arrived: {icon:'door', label:'新居民', cls:'chapter'}, town_left: {icon:'door', label:'搬離小鎮', cls:'chapter'},
+  town_returned: {icon:'door', label:'回到鎮上', cls:'chapter'}, died: {icon:'candle', label:'過世', cls:'confront'},
+  shop_closed: {icon:'shop', label:'歇業', cls:'confront'}, shop_taken: {icon:'shop', label:'接手店面', cls:'chapter'},
+  shop_opened: {icon:'shop', label:'新店開張', cls:'wish'}, laid_off: {icon:'coins', label:'被請走', cls:'confront'},
+  child_born: {icon:'baby', label:'孩子出生', cls:'romance'}, child_adopted: {icon:'baby', label:'領養孩子', cls:'romance'},
 };
 
 // A beat's detail line, where it is public prose (never for wish beats). A secret's
@@ -184,6 +295,8 @@ export const CARD_KIND = {
 // a leak only the gossip now going round; the secret itself is in the inspector.
 export function beatDetail(ev) {
   if (ev.verb === 'leak') return ev.speech ? `傳言:「${resolve(ev.speech)}」` : '';
+  if (ev.verb === 'town_left') return (ev.detail || '').split(',').map(r => LEAVE_ZH[r]).filter(Boolean).join('、');
+  if (ev.verb === 'work_done' && ev.obj && ev.obj.content) return resolve(ev.obj.content);
   if (!ev.detail || String(ev.verb).startsWith('wish_') || ev.verb === 'chapter_closed'
       || ev.verb === 'confide') return '';
   return /[㐀-鿿]/.test(ev.detail) ? resolve(ev.detail) : '';
@@ -200,7 +313,7 @@ export const fmtDay = d => `第 ${d} 天 · ${dowOfDay(d)}`;
 
 // ---- ambient merging (詳細 mode): a run of consecutive everyday lines folds into one
 // line per kind, e.g. 「21:00–22:30 六人陸續就寢」. Input: events in time order.
-const AMB_PHRASE = {sleep:'就寢', eat:'用餐', rest:'休息', work:'上工', arrive:'走動', idle:'閒晃',
+const AMB_PHRASE = {sleep:'就寢', eat:'用餐', rest:'休息', work:'上工', make:'動手做東西', arrive:'走動', idle:'閒晃',
   talk_start:'開始交談', insight:'有所反思', day_summary:'結算一天', seek_out:'去找人', broke:'付不起餐費'};
 const ZH_NUM = ['零','一','兩','三','四','五','六','七','八','九','十'];
 export const zhCount = n => n <= 10 ? ZH_NUM[n] : String(n);

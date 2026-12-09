@@ -657,6 +657,7 @@ class SimulationEngine:
         self._settle_population(week_close, week_rev)
         # Staged life changes take effect now, on the clean day boundary.
         self._apply_pending_transitions()
+        population_mod.sync_jobless(self.world, self.now // DAY_MIN + 1)   # a job quit or taken just now
         # Interludes that have run their course lapse into ordinary days.
         self._advance_chapters()
         # Wishes: sample the state-derived requirements, then judge outcomes and
@@ -885,6 +886,7 @@ class SimulationEngine:
         back, someone new may arrive, and partners may become parents."""
         day = self.now // DAY_MIN + 1
         seed = self.run_seed
+        population_mod.sync_jobless(self.world, day)
         if day % 365 == 0:
             for a in list(self.world.agents.values()):
                 a.profile.age += 1

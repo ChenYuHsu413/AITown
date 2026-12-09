@@ -36,6 +36,17 @@ const P = {
   dot:       '<circle cx="12" cy="12" r="2.5"/>',
   star:      '<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.8 6.8 19.6l1-5.8-4.3-4.1 5.9-.8z"/>',
   chart:     '<path d="M4 4v16h16"/><path d="M7 15l4-5 3 3 5-6"/>',
+  home:      '<path d="M4 11l8-6.5 8 6.5"/><path d="M6 10v9.5h12V10"/><path d="M10 19.5v-5h4v5"/>',
+  split:     '<path d="M12 21v-7"/><path d="M12 14 6 8V3M12 14l6-6V3"/><path d="M3.5 5.5 6 3l2.5 2.5M15.5 5.5 18 3l2.5 2.5"/>',
+  hammer:    '<path d="M13 6l5 5"/><path d="M10.5 3.5 20.5 13.5 18 16l-3-3-8.5 8.5a1.8 1.8 0 0 1-2.5-2.5L12.5 10.5 8 6z"/>',
+  door:      '<path d="M6 21V4.5A1.5 1.5 0 0 1 7.5 3h9A1.5 1.5 0 0 1 18 4.5V21"/><path d="M3 21h18"/><circle cx="14.5" cy="12.5" r=".9"/>',
+  candle:    '<path d="M12 3c1.6 1.8 2 2.8 2 3.8a2 2 0 0 1-4 0c0-1 .4-2 2-3.8z"/><rect x="9" y="10" width="6" height="11" rx="1"/>',
+  shop:      '<path d="M4 9.5 5.5 4h13L20 9.5"/><path d="M4 9.5a2.7 2.7 0 0 0 5.3 0 2.7 2.7 0 0 0 5.4 0 2.7 2.7 0 0 0 5.3 0"/><path d="M5.5 12.5V20h13v-7.5"/><path d="M10 20v-4h4v4"/>',
+  baby:      '<circle cx="12" cy="9" r="4.5"/><path d="M10.3 8.5h.01M13.7 8.5h.01M10.5 10.7c.9.8 2.1.8 3 0"/><path d="M6.5 21c.4-3.3 2.6-5 5.5-5s5.100 1.700 5.500 5"/>',
+  pulse:     '<path d="M3 12h4l2.500-6 4 12 2.500-6H21"/>',
+  ledger:    '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/>',
+  person:    '<circle cx="12" cy="8" r="3.700"/><path d="M5 20.500a7 7 0 0 1 14 0"/>',
+  up:        '<path d="M12 19V5M6 11l6-6 6 6"/>',
 };
 
 export const Icon = {
@@ -55,5 +66,11 @@ const VERB_ICON = {
   promise_made: 'users', promise_missed: 'flag', stormed_off: 'heartoff', skipped_work: 'coins', free_action: 'palette', made_object: 'palette', action_failed: 'flag',
   landmark_done: 'palette', transition: 'shuffle', rain_start: 'rain', rain_end: 'sun', festival_start: 'star', festival_end: 'star',
   breakdown: 'wrench', repaired: 'wrench', day_summary: 'coins', broke: 'coins', secret_born: 'lock', week_close: 'coins',
+  proposal_waits: 'ring', moved_in: 'home', moved_apart: 'home', broke_up: 'heartoff', jealous: 'heartoff',
+  estranged: 'split', reconciled: 'users', reconcile_failed: 'split',
+  make: 'hammer', work_started: 'hammer', work_done: 'hammer', work_failed: 'flag', work_sold: 'coins', work_gifted: 'heart',
+  menu_added: 'shop', skill_up: 'up', collab_joined: 'users', collab_declined: 'users',
+  town_arrived: 'door', town_left: 'door', town_returned: 'door', fell_ill: 'pulse', recovered: 'pulse', died: 'candle',
+  shop_closed: 'shop', shop_taken: 'shop', shop_opened: 'shop', laid_off: 'coins', child_born: 'baby', child_adopted: 'baby',
 };
 export const verbIcon = v => VERB_ICON[v] || 'dot';

@@ -6,7 +6,7 @@ everything else under `frontend/` is served at `/static/` (for example `frontend
 
 ## Why there is no Next.js and no build toolchain
 
-- **The page is small, and the server is Python.** It has four views and one inspector, all fed
+- **The page is small, and the server is Python.** It has five views and one inspector, all fed
   by an existing JSON/WebSocket API. A Node toolchain (bundler, transpiler, `node_modules`,
   lockfile, CI build) would be a second runtime to install, pin and keep secure, and that buys
   nothing a page this size needs.
@@ -35,7 +35,8 @@ everything else under `frontend/` is served at `/static/` (for example `frontend
 | `js/app.js` | Root component: header, view switcher, day/night driver, heartbeat. |
 | `js/store.js` | Shared state, the WebSocket, fetch helpers, speed tiers, the 精簡/詳細 mode. |
 | `js/names.js` | zh-TW display layer: names, placeholder resolver, event phrasing, the day/night phase. |
-| `js/views/*.js` | 鎮誌 (chronicle), 小鎮 (village + live column), 回放 (replay), 關係 (relations). |
+| `js/views/*.js` | 鎮誌 (chronicle), 小鎮 (village + live column), 回放 (replay), 人生 (lives: roster, one life, the fact ledger, works), 關係 (relations: bonds, the week's trend, matrix, curves). |
+| `js/town3d/looks.js` | A rule-made look for anyone `residents.json` never knew (a newcomer, an adopted child): hair, clothes, height, prop from id hash, gender, age and occupation. |
 | `js/inspector.js`, `js/ops.js` | Resident cast sheet (operator view) and the operator panel. |
 | `js/town3d/townmap.js` | The 3-D town as the village / replay map: who stands where, walking, cutaways, the DOM overlay (tags, bubbles, place labels, markers, talk lines). Same interface as the old pixel map. |
 | `js/town3d/scene.js` | The renderer: island, water, sky, plaza, paths, props, buildings, figures, camera, fx, degrade step. |
@@ -44,6 +45,32 @@ everything else under `frontend/` is served at `/static/` (for example `frontend
 | `js/town3d/portraits.js` | Resident portraits for the UI, rendered once from the 3-D figures. |
 | `js/threads.js` | Conversation threads (one conversation = one card) for the live column and the chronicle. |
 | `js/ui.js`, `js/icons.js` | Small shared components (avatars, ...) and the inline line-icon set (no icon dependency). |
+
+## A cast that changes
+
+People move in, move away and die, so nothing assumes the opening ten.
+
+- `names.js` keeps the live roster `PEOPLE` (from `people[]` in every snapshot and
+  tick): `agentName`, `presentIds()`, `allIds()`, `statusOf()`, `personOf()`. `CAST`
+  is only the opening ten (ordering, and the fallback for an old server).
+- A resident `tokens.css` has no colour for gets a stable identity colour from a hash
+  of their id (`--r-<id>` is set on `:root` when they first appear); their 3-D look
+  comes from `looks.js`; their portrait is rendered on demand (`portraits.js`).
+- 人生 lists in town / moved away / dead separately, plus the town's newborns (family
+  members, not residents). The departed and the dead keep their page, card and history.
+- 關係 shows the people in town; a checkbox adds the departed and the dead.
+- The 3-D town: someone not in `agents[]` leaves the stage; a vacant shop's label is
+  struck through and reads 空店面, its lights stay off; a shop renamed by a newcomer
+  shows its new name; every work standing in town (being made, placed, or a landmark)
+  has a pin beside its place, and clicking one opens it in 人生 › 作品.
+- Replay stages a past day from its own events: `town_arrived` / `town_returned` put
+  someone on stage, `town_left` / `died` take them off.
+
+What an old era's replay cannot show: shop vacancy, shop names and work pins are the
+**current** town's, not that day's (they are state, not events, and are not
+reconstructed); residents who arrived later have no look until the roster knows them
+(a neutral placeholder figure is used). Positions, actions, dialogue and beats replay
+as before.
 
 ## One event source
 

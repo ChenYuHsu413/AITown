@@ -4,7 +4,7 @@
 import {markRaw, nextTick} from 'vue';
 import {store, nav, getJSON, fetchDay} from '../store.js';
 import {TownMap as VillageMap} from '../town3d/townmap.js';
-import {CAST, evText, dialogueSubst, resolve, fmtDay, hhmm, fmtMinute, DAY_MIN, dayOf} from '../names.js';
+import {allIds, statusOf, evText, dialogueSubst, resolve, fmtDay, hhmm, fmtMinute, DAY_MIN, dayOf} from '../names.js';
 import {Icon} from '../ui.js';
 import {verbIcon} from '../icons.js';
 
@@ -15,6 +15,11 @@ const QUIET = new Set(['arrive', 'eat', 'work', 'rest', 'idle', 'sleep', 'day_su
 const SPEEDS = [{v: 20, zh: '慢'}, {v: 60, zh: '中'}, {v: 180, zh: '快'}];   // sim-minutes per second
 
 function applyEv(st, ev) {
+  if (ev.actor) st.seen[ev.actor] = 1;
+  // who is in town: someone who left or died steps off the stage, a newcomer steps on
+  if (ev.verb === 'town_left' || ev.verb === 'died') st.out[ev.actor] = 1;
+  else if (ev.verb === 'town_arrived' || ev.verb === 'town_returned') { delete st.out[ev.actor]; if (ev.location) st.loc[ev.actor] = ev.location; }
+  else if (ev.verb === 'child_adopted' && ev.obj && ev.obj.child) { st.seen[ev.obj.child] = 1; if (ev.location) st.loc[ev.obj.child] = ev.location; }
   if (ev.verb === 'arrive') { if (ev.location) { st.loc[ev.actor] = ev.location; st.act[ev.actor] = 'idle'; } }
   else if (ACTION_VERBS[ev.verb]) st.act[ev.actor] = ev.verb === 'talk_start' ? 'talk' : ev.verb === 'broke' ? 'rest' : ev.verb;
   if (ev.verb === 'talk_start' && ev.target) st.act[ev.target] = 'talk';
@@ -72,7 +77,7 @@ export default {
         this.events = markRaw(d.events || []);
         this.digest = d.digest ? d.digest.text : (day === store.todayDay ? '今天還在進行中。' : '');
         // the day opens where the previous one left everyone
-        const base = {loc: {...SEED_LOC}, act: {}, rain: false, fest: ''};
+        const base = {loc: {...SEED_LOC}, act: {}, rain: false, fest: '', seen: {}, out: {}};
         for (const ev of (prev && prev.events) || []) applyEv(base, ev);
         this.base = base;
         const beats = (d.beats || []).filter(b => b.minute === minute);
@@ -87,14 +92,20 @@ export default {
       return e ? Math.max(this.dayStart, e.minute - 10) : this.dayStart;
     },
     state(T) {
-      const st = {loc: {...this.base.loc}, act: {...this.base.act}, rain: this.base.rain, fest: this.base.fest};
+      const st = {loc: {...this.base.loc}, act: {...this.base.act}, rain: this.base.rain, fest: this.base.fest,
+        seen: {...this.base.seen}, out: {...this.base.out}};
       let i = 0;
       while (i < this.events.length && this.events[i].minute <= T) applyEv(st, this.events[i++]);
       this.idx = i; this.st = st;
     },
     render() {
       if (!this.st) return;
-      this.map.updateAgents(CAST.map(id => ({id, location: this.st.loc[id] || SEED_LOC[id] || 'home_a', action: this.st.act[id] || 'idle'})));
+      // On stage: whoever the two days' events show in town. Someone who is gone today
+      // and does nothing in these two days had already left; a newcomer appears from
+      // the day they arrive. (An older era's run: the opening ten, as recorded.)
+      const st = this.st, live = !this.runId || this.runId === this.current;
+      const cast = allIds().filter(id => !st.out[id] && (st.seen[id] || (st.loc[id] && (!live || statusOf(id) === 'here'))));
+      this.map.updateAgents(cast.map(id => ({id, location: st.loc[id] || 'home_a', action: st.act[id] || 'idle'})));
       const eff = []; if (this.st.rain) eff.push({type: 'rain'}); if (this.st.fest) eff.push({type: 'festival', location: this.st.fest});
       this.map.renderEffects(eff); this.map.updateLandmarks(store.landmarks); this.map.applyDaylight(this.cur);
     },

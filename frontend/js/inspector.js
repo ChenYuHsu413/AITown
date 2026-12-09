@@ -2,7 +2,7 @@
 // ONLY place a wish's private text (title / statement / requirements) is shown.
 import {store, nav, getJSON} from './store.js';
 import {agentName, locName, locByEn, hhmm, occName, traitName, actName, moodZh, resolve, chapterTitle,
-  REQ_KIND_ZH, WISH_STATUS_ZH, SCALE_ZH, CHAPTER_TYPE_ZH, OUTCOME_ZH, CAST} from './names.js';
+  REQ_KIND_ZH, WISH_STATUS_ZH, SCALE_ZH, CHAPTER_TYPE_ZH, OUTCOME_ZH, isPerson, SITUATION_ZH} from './names.js';
 import {Avatar, Icon, Num} from './ui.js';
 
 const MEM_KIND = {rumor: '傳言', secret: '秘密', reflection: '反思'};
@@ -74,7 +74,7 @@ export default {
     },
     reqTarget(r) {
       if (!r.target) return '';
-      if (CAST.includes(r.target)) return agentName(r.target);
+      if (isPerson(r.target)) return agentName(r.target);
       const l = locName(r.target); if (l !== r.target) return l;
       return actName(r.target);
     },
@@ -87,7 +87,9 @@ export default {
     statusZh: s => WISH_STATUS_ZH[s] || s, scaleZh: s => SCALE_ZH[s] || s,
     chType: t => CHAPTER_TYPE_ZH[t] || t, outcome: o => OUTCOME_ZH[o] || o,
     memText(m) { return resolve(m.text); }, memKind: k => MEM_KIND[k] || '',
-    subj(b) { return b.subject === 'self' ? '自己' : CAST.includes(b.subject) ? agentName(b.subject) : locName(b.subject) || b.subject_name; },
+    subj(b) { return b.subject === 'self' ? '自己' : isPerson(b.subject) ? agentName(b.subject) : locName(b.subject) || b.subject_name; },
+    sit: s => SITUATION_ZH[s] || s,
+    life() { nav.life(this.id); },
     pair(other) { nav.pair(this.id, other); },
   },
   template: `
@@ -106,6 +108,8 @@ export default {
             <h2>{{ agentName(a.id, a.name) }}</h2>
             <p class="muted small">{{ a.age }} 歲 · {{ occName(a.occupation) }} · 心情{{ moodZh(a.state.mood) }}</p>
             <p class="traits"><span v-for="t in a.traits" :key="t">{{ traitName(t) }}</span></p>
+            <p class="situ"><span v-for="s in (a.situation || [])" :key="s" class="chip" :class="s">{{ sit(s) }}</span>
+              <button class="link" @click="life">看這一生 →</button></p>
           </div>
         </div>
         <dl class="stats">

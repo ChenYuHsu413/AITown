@@ -1,13 +1,16 @@
-// Relationships window: a town-wide directed matrix heatmap (one axis at a time) and,
+// Relationships window: what is going on between people right now (who is with whom,
+// who is drawn to whom, who has fallen out, and which way each bond has moved this
+// week), a town-wide directed matrix heatmap (one axis at a time) and,
 // for any two residents, both directions' three-axis curves over the days, with the
 // pair's major/notable beats marked (click -> that day in the chronicle).
 import {store, nav, getJSON} from '../store.js';
-import {CAST, agentName, beatShort, fmtDay} from '../names.js';
+import {agentName, beatShort, fmtDay, presentIds, allIds, statusOf, STAGE_ZH, BOND_ZH, SITUATION_ZH} from '../names.js';
 import {Avatar, AXES, fmtDelta, Icon, tokenHex} from '../ui.js';
 
 // Heatmap: single-hue sequential ramps from tokens.css (validated as ordinal ramps:
 // monotone lightness, light end >= 2:1 on both papers). Cool for friendship/trust,
 // warm for conflict; values interpolate between the five steps.
+const MATRIX_AXES = [...AXES, {key: 'romance', zh: '戀慕'}];   // romance has no daily history: matrix only
 const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
 let RAMPS = null;
 const ramps = () => RAMPS || (RAMPS = {
@@ -16,7 +19,7 @@ const ramps = () => RAMPS || (RAMPS = {
 });
 function cellColor(axis, v) {
   if (v == null) return 'transparent';
-  const r = ramps()[axis === 'conflict' ? 'warm' : 'cool'], t = Math.max(0, Math.min(1, v / 100)) * 4;
+  const r = ramps()[axis === 'conflict' || axis === 'romance' ? 'warm' : 'cool'], t = Math.max(0, Math.min(1, v / 100)) * 4;
   const i = Math.min(3, Math.floor(t)), f = t - i;
   return `rgb(${[0, 1, 2].map(k => Math.round(r[i][k] + (r[i + 1][k] - r[i][k]) * f)).join(',')})`;
 }
@@ -99,10 +102,43 @@ const Curve = {
 
 export default {
   components: {Avatar, Curve, Icon},
-  data: () => ({graph: null, axis: 'friendship', a: 'jiji', b: 'lengyue', hist: null, histErr: '', width: 600}),
-  setup: () => ({AXES, CAST}),
+  data: () => ({graph: null, axis: 'friendship', a: 'jiji', b: 'lengyue', hist: null, histErr: '', width: 600, showGone: false, allCrush: false}),
+  setup: () => ({AXES, MATRIX_AXES}),
   computed: {
     store: () => store,
+    // who the matrix shows: the people in town; the departed and the dead on request
+    CAST() { return this.showGone ? allIds() : presentIds(); },
+    goneCount() { return allIds().length - presentIds().length; },
+    // ---- what is going on between people right now (state the rules settled)
+    bonds() {
+      const out = [];
+      for (const e of (this.graph && this.graph.edges) || []) {
+        const sa = e.stage_ab || 'none', sb = e.stage_ba || 'none', gone = statusOf(e.a) !== 'here' || statusOf(e.b) !== 'here';
+        const tr = ((e.trend_ab || [0])[0] + (e.trend_ba || [0])[0]) / 2;
+        const base = {a: e.a, b: e.b, trend: tr, gone, since: e.stage_day > 0 ? e.stage_day : 0, romance: Math.max(e.romance_ab, e.romance_ba)};
+        const pairStage = [sa, sb].includes('partners') ? 'partners' : [sa, sb].includes('dating') ? 'dating' : '';
+        if (pairStage) out.push({...base, rank: pairStage === 'partners' ? 0 : 1, cls: 'love', icon: pairStage === 'partners' ? 'ring' : 'heart',
+          label: STAGE_ZH[pairStage] + (e.cohabit ? ' · 同住' : ''), text: `${agentName(e.a)} 和 ${agentName(e.b)}`});
+        else if (sa === 'crushing' && sb === 'crushing') out.push({...base, rank: 2, cls: 'crush', icon: 'heart', label: '互有好感', text: `${agentName(e.a)} 和 ${agentName(e.b)}`, since: 0});
+        else if (sa === 'crushing') out.push({...base, rank: 3, cls: 'crush', icon: 'heart', label: '暗戀', text: `${agentName(e.a)} → ${agentName(e.b)}`, romance: e.romance_ab, since: 0});
+        else if (sb === 'crushing') out.push({...base, a: e.b, b: e.a, rank: 3, cls: 'crush', icon: 'heart', label: '暗戀', text: `${agentName(e.b)} → ${agentName(e.a)}`, romance: e.romance_ba, since: 0});
+        else if (sa === 'ended' || sb === 'ended') out.push({...base, rank: 5, cls: 'ended', icon: 'heartoff', label: '已分手', text: `${agentName(e.a)} 和 ${agentName(e.b)}`});
+        if (e.estranged) out.push({...base, rank: 4, cls: 'bad', icon: 'split', label: '鬧翻了', text: `${agentName(e.a)} 和 ${agentName(e.b)}`, since: e.estranged_day || 0, romance: 0});
+      }
+      return out.sort((x, y) => x.rank - y.rank || y.romance - x.romance);
+    },
+    settled() { return this.bonds.filter(m => m.cls !== 'crush'); },      // together, parted, fallen out
+    crushes() { return this.bonds.filter(m => m.cls === 'crush'); },      // feelings nobody has acted on yet
+    movers() {   // the directions whose friendship moved most over the last week
+      const out = [];
+      for (const e of (this.graph && this.graph.edges) || []) {
+        if (statusOf(e.a) !== 'here' || statusOf(e.b) !== 'here') continue;
+        for (const [from, to, t, v, bond] of [[e.a, e.b, e.trend_ab, e.friendship_ab, e.bond_ab], [e.b, e.a, e.trend_ba, e.friendship_ba, e.bond_ba]])
+          if (t && Math.abs(t[0]) >= 1.5) out.push({from, to, d: t[0], v, bond: BOND_ZH[bond] || ''});
+      }
+      out.sort((x, y) => Math.abs(y.d) - Math.abs(x.d));
+      return {up: out.filter(m => m.d > 0).slice(0, 6), down: out.filter(m => m.d < 0).slice(0, 6)};
+    },
     edgeMap() {
       const m = {};
       for (const e of (this.graph && this.graph.edges) || []) { m[e.a + '|' + e.b] = [e, true]; m[e.b + '|' + e.a] = [e, false]; }
@@ -128,6 +164,10 @@ export default {
     a() { this.loadHist(); }, b() { this.loadHist(); },
     'store.relPair'(p) { if (p) this.setPair(p); },
     'store.digestsVersion'() { this.loadHist(); },
+    CAST: {handler(c) {   // the two picked must be people the matrix shows
+      if (!c.includes(this.a)) this.a = c[0] || this.a;
+      if (!c.includes(this.b) || this.b === this.a) this.b = c.find(x => x !== this.a) || this.b;
+    }, immediate: true},
   },
   created() {
     if (store.relPair) { this.a = store.relPair[0]; this.b = store.relPair[1]; }
@@ -156,11 +196,28 @@ export default {
       if (this.axis === 'conflict') return e.conflict_max;
       return fwd ? e[this.axis + '_ab'] : e[this.axis + '_ba'];
     },
+    // a cell's small marks: this direction's romance stage, a falling-out, the week's trend
+    mark(r, c) {
+      const hit = this.edgeMap[r + '|' + c]; if (!hit || r === c) return '';
+      const [e, fwd] = hit, st = (fwd ? e.stage_ab : e.stage_ba) || 'none';
+      return (e.estranged ? '✕' : '') + (st === 'dating' || st === 'partners' ? '♥' : st === 'crushing' ? '♡' : '');
+    },
+    arrow(r, c) {
+      const hit = this.edgeMap[r + '|' + c], i = ['friendship', 'trust', 'conflict'].indexOf(this.axis); if (!hit || r === c || i < 0) return '';
+      const t = (hit[1] ? hit[0].trend_ab : hit[0].trend_ba) || [], d = t[i] || 0;
+      return d >= 2 ? '▲' : d <= -2 ? '▼' : '';
+    },
+    fmtD: v => (v > 0 ? '+' : '−') + Math.abs(v).toFixed(1),
+    sitOf: id => { const s = statusOf(id); return s === 'here' ? '' : SITUATION_ZH[s]; },
+    selectPair(m) { this.pick(m.a || m.from, m.b || m.to); },
     cellStyle(r, c) { const v = this.val(r, c); return {background: cellColor(this.axis, v), color: v != null && v > 45 ? '#FFFDF7' : 'var(--ink-day)'}; },
     cellTitle(r, c) {
-      const v = this.val(r, c), ax = AXES.find(x => x.key === this.axis).zh;
+      const v = this.val(r, c), ax = MATRIX_AXES.find(x => x.key === this.axis).zh;
       if (r === c) return ''; if (v == null) return `${agentName(r)} 與 ${agentName(c)} 還沒有交集`;
-      return this.axis === 'conflict' ? `${agentName(r)} ↔ ${agentName(c)} 衝突(兩方向取高)${v}` : `${agentName(r)} 對 ${agentName(c)} 的${ax}:${v}`;
+      const [e, fwd] = this.edgeMap[r + '|' + c], st = STAGE_ZH[(fwd ? e.stage_ab : e.stage_ba) || 'none'];
+      const t = (fwd ? e.trend_ab : e.trend_ba) || [0, 0, 0], i = ['friendship', 'trust', 'conflict'].indexOf(this.axis);
+      const extra = (st ? ` · ${st}` : '') + (e.estranged ? ' · 鬧翻了' : '') + (i >= 0 && t[i] ? ` · 近一週 ${this.fmtD(t[i])}` : '');
+      return (this.axis === 'conflict' ? `${agentName(r)} ↔ ${agentName(c)} 衝突(兩方向取高)${v}` : `${agentName(r)} 對 ${agentName(c)} 的${ax}:${v}`) + extra;
     },
     pick(r, c) { if (r !== c) { this.a = r; this.b = c; this.$nextTick(() => this.$refs.pairsec.scrollIntoView({behavior: 'smooth', block: 'start'})); } },
     carry(from, to, key) {
@@ -177,19 +234,61 @@ export default {
   <section class="relations view-scroll">
     <header class="view-head">
       <h1>關係</h1>
-      <p class="muted">每一格是「列」對「欄」的感受(有方向);衝突取兩方向較高者。點一格,下方看兩人的歷史曲線。</p>
+      <p class="muted">誰和誰在一起、誰喜歡誰、誰鬧翻了,以及這一週每段關係往哪裡走。結果都是規則定的,這裡只是照實列出。</p>
     </header>
+
+    <h2 class="sec-title first">在一起、分開、鬧翻 <small>{{ settled.length }}</small></h2>
+    <p v-if="graph && !settled.length" class="muted small">目前沒有人在交往,也沒有人分手或鬧翻。</p>
+    <div class="bond-grid">
+      <button v-for="(m, i) in settled" :key="'s' + i" class="bond" :class="[m.cls, {gone: m.gone}]" @click="selectPair(m)" title="看這兩人的關係曲線">
+        <span class="faces"><Avatar :id="m.a" :size="26" framed/><Avatar :id="m.b" :size="26" framed/></span>
+        <span class="bt"><b>{{ m.text }}</b>
+          <small><Icon :name="m.icon" :size="12"/> {{ m.label }}<template v-if="m.since"> · 第 {{ m.since }} 天起</template>
+            <template v-if="m.romance"> · 戀慕 {{ m.romance }}</template><template v-if="m.gone"> · 有一方已不在鎮上</template></small></span>
+        <span v-if="Math.abs(m.trend) >= 0.5" class="tr" :class="m.trend > 0 ? 'up' : 'down'" title="近一週兩人友誼的平均變化">{{ m.trend > 0 ? '▲' : '▼' }} {{ fmtD(m.trend) }}</span>
+      </button>
+    </div>
+
+    <h2 class="sec-title">還沒說出口的好感 <small>{{ crushes.length }}</small></h2>
+    <p class="muted small">「互有好感」是兩邊都到了暗戀;「A → B」是只有 A 動了心。條件成熟後由規則擲骰決定誰去告白,告白的結果由對方自己的感受決定。</p>
+    <div class="bond-grid">
+      <button v-for="(m, i) in (allCrush ? crushes : crushes.slice(0, 6))" :key="'c' + i" class="bond" :class="[m.cls, {gone: m.gone}]" @click="selectPair(m)" title="看這兩人的關係曲線">
+        <span class="faces"><Avatar :id="m.a" :size="26" framed/><Avatar :id="m.b" :size="26" framed/></span>
+        <span class="bt"><b>{{ m.text }}</b>
+          <small><Icon :name="m.icon" :size="12"/> {{ m.label }}<template v-if="m.since"> · 第 {{ m.since }} 天起</template>
+            <template v-if="m.romance"> · 戀慕 {{ m.romance }}</template><template v-if="m.gone"> · 有一方已不在鎮上</template></small></span>
+        <span v-if="Math.abs(m.trend) >= 0.5" class="tr" :class="m.trend > 0 ? 'up' : 'down'" title="近一週兩人友誼的平均變化">{{ m.trend > 0 ? '▲' : '▼' }} {{ fmtD(m.trend) }}</span>
+      </button>
+    </div>
+    <button v-if="crushes.length > 6" class="link more" @click="allCrush = !allCrush">{{ allCrush ? '收起' : '顯示全部 ' + crushes.length + ' 段' }}</button>
+
+    <h2 class="sec-title">這一週的走向</h2>
+    <p class="muted small">友誼在近七天內動得最多的方向(A → B 是 A 對 B 的感受)。平常不相處的人,友誼會慢慢淡。</p>
+    <div class="movers">
+      <div><h3 class="up">▲ 變近</h3>
+        <p v-if="!movers.up.length" class="muted small">沒有明顯變近的。</p>
+        <button v-for="(m, i) in movers.up" :key="'u' + i" class="mover" @click="selectPair(m)"><Avatar :id="m.from" :size="18" framed/>{{ agentName(m.from) }} → <Avatar :id="m.to" :size="18" framed/>{{ agentName(m.to) }}
+          <span class="tr up mono">{{ fmtD(m.d) }}</span><small class="muted">現在 {{ m.v }} · {{ m.bond }}</small></button></div>
+      <div><h3 class="down">▼ 變遠</h3>
+        <p v-if="!movers.down.length" class="muted small">沒有明顯變遠的。</p>
+        <button v-for="(m, i) in movers.down" :key="'d' + i" class="mover" @click="selectPair(m)"><Avatar :id="m.from" :size="18" framed/>{{ agentName(m.from) }} → <Avatar :id="m.to" :size="18" framed/>{{ agentName(m.to) }}
+          <span class="tr down mono">{{ fmtD(m.d) }}</span><small class="muted">現在 {{ m.v }} · {{ m.bond }}</small></button></div>
+    </div>
+
+    <h2 class="sec-title">全鎮矩陣</h2>
+    <p class="muted small">每一格是「列」對「欄」的感受(有方向);衝突取兩方向較高者。♥ 交往或伴侶、♡ 暗戀、✕ 鬧翻;▲▼ 是近一週的明顯變化。點一格,下方看兩人的歷史曲線。</p>
     <div class="axis-switch" role="tablist">
-      <div class="seg"><button v-for="ax in AXES" :key="ax.key" :class="{active: axis === ax.key}" @click="axis = ax.key">{{ ax.zh }}</button></div>
+      <div class="seg"><button v-for="ax in MATRIX_AXES" :key="ax.key" :class="{active: axis === ax.key}" @click="axis = ax.key">{{ ax.zh }}</button></div>
+      <label v-if="goneCount" class="small muted gone-toggle"><input type="checkbox" v-model="showGone"> 也列出已搬離 / 已過世的 {{ goneCount }} 人</label>
     </div>
     <div class="matrix-wrap">
       <table class="matrix" v-if="graph">
-        <thead><tr><th class="corner">從 ↓ 對 →</th><th v-for="c in CAST" :key="c" :title="agentName(c)"><Avatar :id="c" :size="16" framed/><span>{{ agentName(c) }}</span></th></tr></thead>
+        <thead><tr><th class="corner">從 ↓ 對 →</th><th v-for="c in CAST" :key="c" :title="agentName(c)" :class="{gone: !!sitOf(c)}"><Avatar :id="c" :size="16" framed/><span>{{ agentName(c) }}</span></th></tr></thead>
         <tbody>
           <tr v-for="r in CAST" :key="r">
-            <th><Avatar :id="r" :size="16" framed/><span>{{ agentName(r) }}</span></th>
+            <th :class="{gone: !!sitOf(r)}" :title="sitOf(r)"><Avatar :id="r" :size="16" framed/><span>{{ agentName(r) }}</span></th>
             <td v-for="c in CAST" :key="c" :class="{diag: r === c, sel: r === a && c === b}" :style="cellStyle(r, c)" :title="cellTitle(r, c)" @click="pick(r, c)">
-              {{ r === c ? '' : (val(r, c) ?? '·') }}
+              {{ r === c ? '' : (val(r, c) ?? '·') }}<sup v-if="mark(r, c)" class="mk">{{ mark(r, c) }}</sup><sub v-if="arrow(r, c)" class="ar">{{ arrow(r, c) }}</sub>
             </td>
           </tr>
         </tbody>

@@ -868,9 +868,63 @@ class Sim:
                     "mood": a.state.mood,
                     "energy": a.state.energy,
                     "money": round(a.state.money, 2),
+                    "situation": self.situation(a),
                 }
             )
         return out
+
+    def person(self, aid: str):
+        """A resident by id, wherever they are: in town, moved away, or dead."""
+        return self.world.agents.get(aid) or self.world.gone.get(aid)
+
+    def situation(self, a) -> list[str]:
+        """Where a resident's life stands right now, as plain flags the UI words:
+        away | dead | ill | seriously_ill | mourning | jobless | newborn | child | new."""
+        st, day = a.state, self.engine.now // DAY_MIN + 1
+        if st.status != "here":
+            return [st.status]
+        out = []
+        if st.ill:
+            out.append("seriously_ill" if st.ill.get("serious") else "ill")
+        if st.mourning:
+            out.append("mourning")
+        if st.jobless_since:
+            out.append("jobless")
+        if st.newborn_until and st.newborn_until >= day:
+            out.append("newborn")
+        if a.profile.age < 18:
+            out.append("child")
+        if st.arrived_day and day - st.arrived_day <= 14:
+            out.append("new")
+        return out
+
+    def people_json(self) -> list[dict]:
+        """Everyone the town has ever had: the roster the UI names people from,
+        and the list that tells in town / moved away / dead apart."""
+        out = []
+        for a in list(self.world.agents.values()) + list(self.world.gone.values()):
+            st = a.state
+            out.append({
+                "id": a.id, "name": a.name, "gender": a.profile.gender, "age": a.profile.age,
+                "occupation": a.profile.occupation, "status": st.status, "home": a.home,
+                "situation": self.situation(a), "arrived_day": st.arrived_day, "away_since": st.away_since,
+                "death_cause": st.death_cause, "guardians": list(st.guardians),
+                "ill": dict(st.ill) if st.ill else None,
+                "mourning": dict(st.mourning) if st.mourning else None,
+                "employer": st.employer, "jobless_since": st.jobless_since,
+            })
+        return out
+
+    def shops_json(self) -> list[dict]:
+        return [{"id": l.id, "owner": l.owner, "vacant": l.vacant, "loss_weeks": l.loss_weeks,
+                 "name_zh": l.name_zh} for l in self.world.locations.values() if l.owner or l.vacant]
+
+    def works_json(self) -> list[dict]:
+        """Every work, without its content (GET /api/works carries that): enough for
+        the map to stand each one where it is and for a list to show progress."""
+        keys = ("id", "name", "category", "size", "authors", "location", "holder", "status",
+                "started_day", "completed_day", "hours_needed", "hours_done", "effects")
+        return [{k: w.get(k) for k in keys} for w in self.world.works]
 
     def landmarks_json(self) -> list[dict]:
         """Flat list of every world object with its home location -- the map
@@ -931,11 +985,15 @@ class Sim:
             "locations": [
                 {"id": l.id, "name": l.name, "name_zh": l.name_zh, "kind": l.kind, "x": l.x, "y": l.y,
                  "owner": l.owner, "landmarks": l.landmarks, "closed_days": l.closed_days,
-                 "closed_on": l.closed_on,
+                 "closed_on": l.closed_on, "vacant": l.vacant,
                  "broken": l.broken}
                 for l in self.world.locations.values()
             ],
             "agents": self.agent_states(),
+            "people": self.people_json(),
+            "family": [dict(f) for f in self.world.family],
+            "shops": self.shops_json(),
+            "works": self.works_json(),
             "effects": self.effects_json(),
             "landmarks": self.landmarks_json(),
             "llm_busy": self._llm_depth > 0,
@@ -976,6 +1034,10 @@ class Sim:
             "night": self._night_cruising,
             "user_speed": self._user_speed,
             "agents": self.agent_states(),
+            "people": self.people_json(),
+            "family": [dict(f) for f in self.world.family],
+            "shops": self.shops_json(),
+            "works": self.works_json(),
             "effects": self.effects_json(),
             "landmarks": self.landmarks_json(),
             "llm_busy": self._llm_depth > 0,
@@ -1390,12 +1452,15 @@ async def relationships() -> JSONResponse:
     missing direction falls back to the neutral baseline (a fresh Relationship
     is 30/30/0), which is exactly what `agent.rel()` would return."""
     assert sim is not None
-    agents = sim.world.agents
+    agents = {**sim.world.agents, **sim.world.gone}
     ids = list(agents)
     nodes = [
-        {"id": a.id, "name": a.name, "occupation": a.profile.occupation}
+        {"id": a.id, "name": a.name, "occupation": a.profile.occupation, "status": a.state.status,
+         "age": a.profile.age}
         for a in agents.values()
     ]
+    from .agents import transitions as transitions_mod
+    narrative = sim.engine.narrative
     edges = []
     for i in range(len(ids)):
         for j in range(i + 1, len(ids)):
@@ -1417,6 +1482,17 @@ async def relationships() -> JSONResponse:
                 "conflict_max": round(max(c_ab, c_ba)),
                 "romance_ab": round(r_ab), "romance_ba": round(r_ba),
                 "romance_stage": stage,
+                # each side's own stage (a one-sided crush is one-sided), when it began,
+                # whether they are not on speaking terms, the friendship band, and how
+                # each direction has moved over the last week
+                "stage_ab": rab.romance_stage if rab else "none",
+                "stage_ba": rba.romance_stage if rba else "none",
+                "stage_day": max((r.romance_stage_minute for r in (rab, rba) if r), default=-1) // DAY_MIN + 1,
+                "estranged": bool((rab and rab.estranged) or (rba and rba.estranged)),
+                "estranged_day": max((r.estranged_day for r in (rab, rba) if r and r.estranged), default=0),
+                "bond_ab": transitions_mod.rel_stage(f_ab), "bond_ba": transitions_mod.rel_stage(f_ba),
+                "trend_ab": narrative.trend(aid, bid), "trend_ba": narrative.trend(bid, aid),
+                "cohabit": agents[aid].home == agents[bid].home and stage in ("dating", "partners"),
             })
     return JSONResponse({"nodes": nodes, "edges": edges})
 
@@ -1424,16 +1500,21 @@ async def relationships() -> JSONResponse:
 @app.get("/api/agents/{agent_id}")
 async def agent_detail(agent_id: str) -> JSONResponse:
     assert sim is not None
-    a = sim.world.agents.get(agent_id)
+    a = sim.person(agent_id)
     if a is None:
         return JSONResponse({"error": "unknown agent"}, status_code=404)
     traces = [t for t in sim.engine.decisions.traces if t.agent_id == agent_id][-3:]
+    from .agents import works as works_mod
+
+    def name_of(aid: str) -> str:
+        p = sim.person(aid)
+        return p.name if p is not None else aid
 
     def subject_name(sid: str) -> str:
         if sid == "self":
             return a.name
-        if sid in sim.world.agents:
-            return sim.world.agents[sid].name
+        if sim.person(sid) is not None:
+            return name_of(sid)
         if sid in sim.world.locations:
             return sim.world.locations[sid].name
         return sid
@@ -1444,8 +1525,25 @@ async def agent_detail(agent_id: str) -> JSONResponse:
             "id": a.id,
             "name": a.name,
             "age": a.profile.age,
+            "gender": a.profile.gender,
             "occupation": a.profile.occupation,
             "traits": a.profile.traits,
+            # Where this life stands, and what it has made of itself (stations 3-5).
+            "status": a.state.status, "situation": sim.situation(a),
+            "self_description": a.state.self_description,
+            "arrived_day": a.state.arrived_day, "away_since": a.state.away_since,
+            "death_cause": a.state.death_cause, "guardians": list(a.state.guardians),
+            "ill": dict(a.state.ill) if a.state.ill else None,
+            "mourning": dict(a.state.mourning) if a.state.mourning else None,
+            "jobless_since": a.state.jobless_since, "employer": a.state.employer,
+            "home": a.home,
+            "family": [dict(f) for f in sim.world.family if a.id in (f.get("parents") or [])],
+            "children": [c.id for c in sim.world.agents.values() if a.id in c.state.guardians],
+            "skills": [{"skill": k, "points": round(v, 2), "level": works_mod.level(a, k)}
+                       for k, v in sorted(a.state.skills.items(), key=lambda kv: -kv[1])],
+            "learning": sorted(works_mod.learning(a, sim.world)) if a.state.status == "here" else [],
+            "works": [dict(w) for w in sim.world.works if a.id in w["authors"] or w.get("holder") == a.id],
+            "facts": [dict(f) for f in sim.world.facts if f["subject"] == a.id],
             "goals": a.profile.goals,
             # Light mood (agents/mood.py) and today's own plan (agents/dayplan.py) -- the
             # operator's view; both are private to the resident in the simulation.
@@ -1503,7 +1601,9 @@ async def agent_detail(agent_id: str) -> JSONResponse:
             "relationships": [
                 {
                     "id": k,
-                    "name": sim.world.agents[k].name,
+                    "name": name_of(k),
+                    "status": sim.person(k).state.status if sim.person(k) is not None else "away",
+                    "estranged": r.estranged,
                     "friendship": round(r.friendship),
                     "trust": round(r.trust),
                     "conflict": round(r.conflict),
@@ -1518,7 +1618,7 @@ async def agent_detail(agent_id: str) -> JSONResponse:
                     "observation": t.observation,
                     "memories": t.retrieved_memories,
                     "action": t.decision.action
-                    + (f" -> {sim.world.agents[t.decision.talk_partner].name}" if t.decision.talk_partner else ""),
+                    + (f" -> {name_of(t.decision.talk_partner)}" if t.decision.talk_partner else ""),
                     "level": t.decision.level,
                     "model": t.model,
                     "reason": t.decision.reason,

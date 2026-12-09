@@ -164,6 +164,18 @@ def take_shop(world: "World", agent: Agent, shop: "Location", name_zh: str = "")
     agent.routine = routine_for("shop_owner", agent.home, shop.id)
 
 
+def sync_jobless(world: "World", day: int) -> None:
+    """Keep "out of work since" true to the occupation, whichever rule changed it:
+    a resident who quit (agents/transitions.py) starts counting, one who took a job
+    stops. Unemployment that predates this marker counts from the day it is first seen."""
+    for a in world.agents.values():
+        seeking = a.profile.occupation.lower() == "job seeker"
+        if seeking and not a.state.jobless_since:
+            a.state.jobless_since = day
+        elif not seeking and a.state.jobless_since:
+            a.state.jobless_since = 0
+
+
 # ---- leaving -----------------------------------------------------------------------
 
 def leave_reasons(agent: Agent, world: "World", now: int) -> list[str]:

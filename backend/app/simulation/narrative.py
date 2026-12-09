@@ -62,6 +62,7 @@ TALK_FIRST = "talk_start"           # notable only on a pair's first conversatio
 REL_AXES = ("friendship", "trust", "conflict")
 REL_DEFAULT = (30.0, 30.0, 0.0)     # a fresh Relationship (see agents/agent.py)
 REL_MIN_DELTA = 0.5                 # smaller moves are rounding, not history
+REL_TRAIL_DAYS = 7                  # how far back the relationship view's trend looks
 DIGEST_MAX_BEATS = 4                # a digest is one sentence, not a log
 
 
@@ -151,6 +152,7 @@ class Narrative:
         self.day_beats: list[dict] = []          # today's major/notable beats
         self.talked: set[str] = set()            # pairs that have had a conversation this run
         self.rel_baseline: dict[str, list[float]] = {}
+        self.rel_trail: list[dict] = []          # the last REL_TRAIL_DAYS start-of-day baselines, oldest first
         self.digests: list[dict] = []            # every closed day (also persisted)
         self.recent_deltas: list[dict] = []      # the last settlement's deltas (in-memory view)
         self.on_digest: Callable[[dict], None] | None = None
@@ -267,6 +269,7 @@ class Narrative:
                 deltas.append({"day": day, "a": a, "b": b,
                                **dict(zip(REL_AXES, vals)),
                                **{f"d_{k}": x for k, x in zip(REL_AXES, d)}})
+        self.rel_trail = (self.rel_trail + [self.rel_baseline])[-REL_TRAIL_DAYS:]
         self.rel_baseline = now
         self.recent_deltas = deltas
         for hook, arg in ((self.on_digest, digest), (self.on_rel_deltas, deltas)):
@@ -281,6 +284,7 @@ class Narrative:
     def capture(self) -> dict:
         return {"day_beats": [dict(b) for b in self.day_beats], "talked": sorted(self.talked),
                 "rel_baseline": {k: list(v) for k, v in self.rel_baseline.items()},
+                "rel_trail": [{k: list(v) for k, v in day.items()} for day in self.rel_trail],
                 "digests": [dict(d) for d in self.digests[-60:]]}
 
     def restore(self, data: dict) -> None:
@@ -292,3 +296,19 @@ class Narrative:
         else:
             self.rebaseline()
         self.digests = [dict(d) for d in data.get("digests") or [] if isinstance(d, dict)]
+        # absent on a snapshot from before the trail: the trend starts from today
+        self.rel_trail = [{str(k): [float(x) for x in v] for k, v in day.items()}
+                          for day in data.get("rel_trail") or [] if isinstance(day, dict)]
+
+    def trend(self, a: str, b: str) -> list[float]:
+        """How a's feelings toward b have moved over the trail (friendship, trust,
+        conflict): now minus the oldest baseline that knows the pair."""
+        key = f"{a}>{b}"
+        ra = (self.engine.world.agents.get(a) or self.engine.world.gone.get(a))
+        r = ra.relationships.get(b) if ra is not None else None
+        if r is None:
+            return [0.0, 0.0, 0.0]
+        then = next((day[key] for day in self.rel_trail + [self.rel_baseline] if key in day), None)
+        if then is None:
+            return [0.0, 0.0, 0.0]
+        return [round(getattr(r, k) - v, 1) for k, v in zip(REL_AXES, then)]

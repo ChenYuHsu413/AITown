@@ -18,13 +18,15 @@ export default {
     'store.locations'(l) { this.map.buildMap(l); this.paint(); },
     'store.agents'() { this.map.updateAgents(store.agents); },
     'store.landmarks'(l) { this.map.updateLandmarks(l); },
+    'store.works'(w) { this.map.updateWorks(w); },
+    'store.townVersion'() { this.map.buildMap(store.locations); this.paint(); },
     'store.effects'(e) { this.map.renderEffects(e); },
     'store.minute'(m) { this.map.applyDaylight(m); },
     active(v) { this.map.setActive(v); if (v) this.pollEcon(); },
     drawer(v) { if (v) this.unread = 0; },
   },
   mounted() {
-    this.map = markRaw(new VillageMap(this.$refs.stage, {onAgentClick: (id, at) => nav.inspect(id, at)}));
+    this.map = markRaw(new VillageMap(this.$refs.stage, {onAgentClick: (id, at) => nav.inspect(id, at), onWorkClick: id => nav.work(id)}));
     this.map.setActive(this.active);
     if (store.locations.length) { this.map.buildMap(store.locations); this.paint(); }
     this.off = onTick((evs, msg, isSnap) => { if (!isSnap) this.onEvents(evs); });
@@ -34,7 +36,7 @@ export default {
   beforeUnmount() { this.off && this.off(); clearInterval(this.econTimer); clearTimeout(this.focusT); this.map.destroy(); },
   methods: {
     paint() {
-      this.map.updateAgents(store.agents); this.map.updateLandmarks(store.landmarks);
+      this.map.updateAgents(store.agents); this.map.updateLandmarks(store.landmarks); this.map.updateWorks(store.works);
       this.map.renderEffects(store.effects); this.map.applyDaylight(store.minute);
     },
     async pollEcon() { try { this.map.setShopRev(await getJSON('/api/economy')); } catch (e) {} },
@@ -81,7 +83,7 @@ export default {
           </article>
         </transition-group>
       </div>
-      <p class="map-hint">點居民開角色卡 · 拖曳平移 · 滾輪/雙指縮放 · 雙擊回到全景</p>
+      <p class="map-hint">點居民開角色卡 · 點作品讀內容 · 拖曳平移 · 滾輪/雙指縮放 · 雙擊回到全景</p>
     </div>
     <LiveFeed class="live-col" @focus="focus"/>
     <button class="drawer-toggle" @click="drawer = !drawer" :aria-expanded="drawer">

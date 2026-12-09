@@ -95,6 +95,18 @@ class Leaving(unittest.TestCase):
         self.assertEqual(pop.leave_chance(reasons), min(pacing.MOVE_OUT_MAX_P, 4 * pacing.MOVE_OUT_P))
         self.assertEqual(pop.leave_chance([]), 0.0)
 
+    def test_out_of_work_since_follows_the_occupation_whoever_changed_it(self):
+        from backend.app.agents import transitions as transitions_mod
+        transitions_mod._eff_quit(self.xue, self.world)                 # a job quit by the life rules
+        self.assertEqual(self.xue.state.jobless_since, 0)
+        with no_dice():
+            self.engine._settle_population(False, {})
+        self.assertEqual(self.xue.state.jobless_since, DAY)
+        self.xue.profile.occupation = "cafe staff"                      # ...and a job taken
+        pop.sync_jobless(self.world, DAY + 3)
+        self.assertEqual(self.xue.state.jobless_since, 0)
+        self.assertNotIn("jobless", self.engine and pop.leave_reasons(self.xue, self.world, NOW + 40 * DAY_MIN))
+
     def test_leaving_keeps_everything_and_lets_go_of_everyone(self):
         self.jiji.rel("xue").friendship = 90
         self.xue.rel("jiji").friendship = 70

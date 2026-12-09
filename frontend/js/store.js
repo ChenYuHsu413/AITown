@@ -1,6 +1,6 @@
 // Shared live state + the auto-reconnecting socket + small fetch helpers.
 import {reactive, markRaw} from 'vue';
-import {setPlaces, dayOf} from './names.js';
+import {setPlaces, setPeople, dayOf} from './names.js';
 
 function readMode() { try { return localStorage.getItem('aitown.detail') === 'full' ? 'full' : 'lean'; } catch (e) { return 'lean'; } }
 export function setDetail(m) { store.detail = m; try { localStorage.setItem('aitown.detail', m); } catch (e) { /* private mode */ } }
@@ -9,6 +9,8 @@ export const store = reactive({
   connected: false, ready: false,
   minute: 0, paused: false, pausePending: false, speed: 1, userSpeed: 1, night: false, llmBusy: false,
   locations: [], agents: [], landmarks: [], effects: [],
+  works: [],          // every work without its content (the map's pins, the lives view's progress)
+  townVersion: 0,     // bumped when a shop changes hands / empties / is renamed, or the roster changes
   today: [],          // today's major/notable beats (seeded from /api/day, then live)
   todayDay: 0,
   digestsVersion: 0,  // bumped when a day closes -> the chronicle refetches
@@ -18,6 +20,8 @@ export const store = reactive({
   chronFocus: null,   // {day, minute} -> chronicle scrolls to and expands
   replay: null,       // {day, minute, runId}
   relPair: null,      // [a, b] preselected in the relationships view
+  lifeId: null,       // the resident whose life the 人生 view shows
+  workId: null,       // a work to open in the 人生 view's works page (a map pin was clicked)
   unseenMajor: 0,
   heartbeat: 0,
   detail: readMode(),  // 'lean' (精簡) | 'full' (詳細): live column + chronicle, remembered per viewer       // bumped (at most every 2.5 s) when a major beat arrives -> one gold pulse
@@ -54,11 +58,28 @@ function applyFrame(msg) {
   if (msg.paused) store.pausePending = false;
   if ('llm_busy' in msg) store.llmBusy = !!(msg.llm_busy && (msg.busy_ms || 0) >= 2000);
   if (msg.type === 'status') return;
+  if (msg.people) {
+    const sig = msg.people.map(p => p.id + p.status).join();
+    setPeople(msg.people, msg.family);
+    if (sig !== peopleSig) { peopleSig = sig; store.townVersion++; }
+  }
+  if (msg.shops && store.locations.length) {   // a shop changed hands, emptied, or was renamed
+    let changed = false;
+    for (const s of msg.shops) {
+      const l = store.locations.find(x => x.id === s.id); if (!l) continue;
+      if (l.owner !== s.owner || !!l.vacant !== !!s.vacant || (s.name_zh && l.name_zh !== s.name_zh)) {
+        l.owner = s.owner; l.vacant = s.vacant; if (s.name_zh) l.name_zh = s.name_zh; changed = true;
+      }
+    }
+    if (changed) { setPlaces(store.locations, store.landmarks); store.townVersion++; }
+  }
+  if (msg.works) store.works = markRaw(msg.works);
   if (msg.agents) store.agents = markRaw(msg.agents);
   if (msg.landmarks) store.landmarks = markRaw(msg.landmarks);
   if (msg.effects) store.effects = markRaw(msg.effects);
 }
 
+let peopleSig = '';
 let ws = null, retry = 0, timer = null;
 const BACKOFF = [1000, 2000, 5000];
 function handle(e) {
@@ -155,6 +176,8 @@ export const nav = {
   chronicle(day, minute) { store.chronFocus = {day, minute: minute ?? null, t: Date.now()}; nav.go('chronicle'); },
   replay(day, minute, runId) { store.replay = {day, minute: minute ?? null, runId: runId || '', t: Date.now()}; nav.go('replay'); },
   pair(a, b) { store.relPair = [a, b]; nav.go('relations'); },
+  life(id) { store.lifeId = id; nav.go('lives'); },
+  work(id) { store.workId = id; nav.go('lives'); },
 };
 
 // Cached /api/day/{n} (closed days never change; today is always refetched). The

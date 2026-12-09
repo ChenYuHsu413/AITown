@@ -8,6 +8,7 @@ import Chronicle from './views/chronicle.js';
 import Village from './views/village.js';
 import Replay from './views/replay.js';
 import Relations from './views/relations.js';
+import Lives from './views/lives.js';
 import Inspector from './inspector.js';
 import Ops from './ops.js';
 
@@ -15,6 +16,7 @@ const VIEWS = [
   {id: 'chronicle', zh: '鎮誌', icon: 'book'},
   {id: 'village', zh: '小鎮', icon: 'map'},
   {id: 'replay', zh: '回放', icon: 'rewind'},
+  {id: 'lives', zh: '人生', icon: 'person'},
   {id: 'relations', zh: '關係', icon: 'web'},
 ];
 
@@ -31,7 +33,7 @@ function applyPhase(minute) {
 }
 
 createApp({
-  components: {Chronicle, Village, Replay, Relations, Inspector, Ops, Icon},
+  components: {Chronicle, Village, Replay, Relations, Lives, Inspector, Ops, Icon},
   setup: () => ({VIEWS, SPEED_TIERS}),
   computed: {
     store: () => store,
@@ -89,6 +91,7 @@ createApp({
     <Chronicle v-if="store.view === 'chronicle'"/>
     <Village v-show="store.view === 'village'" :active="store.view === 'village'"/>
     <Replay v-if="store.view === 'replay'"/>
+    <Lives v-if="store.view === 'lives'"/>
     <Relations v-if="store.view === 'relations'"/>
     <Inspector/>
     <Ops/>

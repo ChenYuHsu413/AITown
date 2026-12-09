@@ -5,11 +5,13 @@
 // pairs), walks people along the paths, and keeps the DOM overlay (name tags, bubbles,
 // place labels, gold markers, conversation lines) pinned to the 3-D scene.
 import * as THREE from 'three';
-import {agentName, phaseOf} from '../names.js';
+import {agentName, locName, phaseOf, allIds, WORK_CAT_ZH} from '../names.js';
 import {TownScene} from './scene.js';
+import {lookFor} from './looks.js';
 
-const CAST = ['jiji', 'ange', 'oula', 'lengyue', 'azong', 'xixi', 'aisi', 'xue', 'long', 'kuaizheng'];
-const ORDER = id => { const i = CAST.indexOf(id); return i < 0 ? 99 : i; };
+const ORDER = id => { const i = allIds().indexOf(id); return i < 0 ? 999 : i; };
+const WORK_GLYPH = {art: '🖼', decoration: '🎐', building: '🏛', installation: '✨', craft: '🧶', tool: '🛠', writing: '📖',
+  food: '🍲', drink: '☕', program: '💾', other: '📦'};
 const tok = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const DEG = Math.PI / 180;
 let SPECS = null;
@@ -17,10 +19,11 @@ const loadSpecs = () => SPECS || (SPECS = Promise.all(['town', 'residents'].map(
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
 
 export class TownMap {
-  constructor(el, {onAgentClick, showRevenue = true} = {}) {
-    this.el = el; this.onAgentClick = onAgentClick; this.showRevenue = showRevenue;
+  constructor(el, {onAgentClick, onWorkClick, showRevenue = true} = {}) {
+    this.el = el; this.onAgentClick = onAgentClick; this.onWorkClick = onWorkClick; this.showRevenue = showRevenue;
+    this.pins = {};
     this.locs = {}; this.res = {}; this.talk = {}; this.bubbles = []; this.marks = []; this.focus = null; this.bedOf = {};
-    this.state = {agents: null, landmarks: null, effects: null, minute: null, rev: null, locations: null};
+    this.state = {agents: null, landmarks: null, effects: null, minute: null, rev: null, locations: null, works: null};
     this.active = true; this.alive = true;
     try { this.cutMode = localStorage.getItem('aitown.cutaway') === 'click' ? 'click' : 'auto'; } catch (e) { this.cutMode = 'auto'; }
     this.manualOpen = new Set();
@@ -50,6 +53,7 @@ export class TownMap {
     if (s.effects) this.renderEffects(s.effects);
     if (s.agents) this.updateAgents(s.agents);
     if (s.rev) this.setShopRev(s.rev);
+    if (s.works) this.updateWorks(s.works);
   }
 
   /* ---------------------------------------------------------------- places */
@@ -57,6 +61,40 @@ export class TownMap {
     this.state.locations = locations; if (!this.sc) return;
     this.locs = {}; for (const l of locations) this.locs[l.id] = l;
     for (const l of locations) if (l.broken) this.setBroken(l.id, true);
+    // a shop can be renamed by whoever opens it, and can stand empty
+    for (const [id, p] of Object.entries(this.places)) {
+      const l = this.locs[id]; if (!l) continue;
+      p.el.querySelector('b').textContent = locName(id) || p.b.B.name || id;
+      p.vacant = !!l.vacant; this.placeStatus(id);
+    }
+    if (this.state.minute != null) this.applyDaylight(this.state.minute);
+  }
+  // Works that stand somewhere in town (a finished painting, a decoration, a building,
+  // an installation, and anything still being made): one pin each beside its place.
+  // Sold / gifted / failed works are no longer standing there.
+  updateWorks(list) {
+    this.state.works = list; if (!this.sc) return;
+    const standing = (list || []).filter(w => this.places[w.location] && (
+      w.status === 'in_progress' || w.status === 'finishing' ||
+      (w.status === 'completed' && (w.effects || []).some(e => e === 'placed' || e === 'landmark'))));
+    const keep = new Set(standing.map(w => w.id)), perLoc = {};
+    for (const id of Object.keys(this.pins)) if (!keep.has(id)) { this.pins[id].el.remove(); delete this.pins[id]; }
+    for (const w of standing) {
+      let pin = this.pins[w.id];
+      if (!pin) {
+        const el = document.createElement('button'); el.type = 'button'; el.className = 't3-work';
+        el.addEventListener('click', e => { e.stopPropagation(); if (this.onWorkClick) this.onWorkClick(pin.w.id); });
+        this.ov.appendChild(el); pin = this.pins[w.id] = {el};
+      }
+      const k = perLoc[w.location] = (perLoc[w.location] || 0) + 1, b = this.places[w.location].b;
+      const spots = this.outsideSpots(w.location), [x, z] = spots[(spots.length - k % spots.length) % spots.length];
+      pin.w = w; pin.pos = new THREE.Vector3(x + 0.6, this.sc.groundY + 0.9 + (k > spots.length ? 0.8 : 0), z + 0.6);
+      const making = w.status !== 'completed', pct = Math.round(Math.min(1, (w.hours_done || 0) / Math.max(0.1, w.hours_needed || 1)) * 100);
+      pin.el.classList.toggle('making', making);
+      pin.el.title = `${w.name}(${WORK_CAT_ZH[w.category] || '作品'}・${w.authors.map(a => agentName(a)).join('、')})` + (making ? ` 製作中 ${pct}%` : ' 點擊閱讀');
+      pin.el.innerHTML = `<i>${WORK_GLYPH[w.category] || WORK_GLYPH.other}</i><span>${esc(w.name)}</span>` + (making ? `<em>${pct}%</em>` : '');
+      void b;
+    }
   }
   setShopRev(econ) {
     this.state.rev = econ; if (!this.sc || !this.showRevenue) return;
@@ -68,10 +106,11 @@ export class TownMap {
   }
   placeStatus(id) {
     const p = this.places[id], b = p.b, bits = [];
-    if (p.broken) bits.push('維修中'); if (b.closed) bits.push('今日公休');
+    if (p.vacant) bits.push('空店面');
+    if (p.broken) bits.push('維修中'); if (b.closed && !p.vacant) bits.push('今日公休');
     const n = p.hiddenSleepers || 0; if (n) bits.push('z' + (n > 1 ? ' ×' + n : ''));
     p.el.querySelector('.st').textContent = bits.join(' · ');
-    p.el.classList.toggle('warn', !!p.broken); p.el.classList.toggle('closed', !!b.closed);
+    p.el.classList.toggle('warn', !!p.broken); p.el.classList.toggle('closed', !!b.closed); p.el.classList.toggle('vacant', !!p.vacant);
   }
   updateLandmarks(list) {
     this.state.landmarks = list; if (!this.sc) return;
@@ -89,7 +128,7 @@ export class TownMap {
     const dow = ((Math.floor(minute / 1440) % 7) + 7) % 7;
     for (const [id, p] of Object.entries(this.places)) {
       const day = Math.floor(minute / 1440) + 1;   // closed_on: the owner chose not to open today
-      const l = this.locs[id]; const closed = !!(l && l.owner && ((l.closed_days || []).includes(dow) || l.closed_on === day));
+      const l = this.locs[id]; const closed = !!(l && (l.vacant || (l.owner && ((l.closed_days || []).includes(dow) || l.closed_on === day))));
       if (closed !== p.b.closed) { p.b.closed = closed; if (p.b.closedSign) p.b.closedSign.visible = closed; this.placeStatus(id); }
     }
     this.updateWindows();
@@ -100,7 +139,7 @@ export class TownMap {
     const awake = {}; for (const r of Object.values(this.res)) if (r.f.root.visible && r.loc) awake[r.loc] = (awake[r.loc] || 0) + 1;
     const open = [];
     for (const b of Object.values(this.sc.buildings)) {
-      const l = this.locs[b.id] || {}, shop = !!l.owner || l.kind === 'market';
+      const l = this.locs[b.id] || {}, shop = (!!l.owner && !l.vacant) || l.kind === 'market';
       b.lit = !b.closed && (awake[b.id] > 0 || (shop && h >= 6 && h < 22));
       b.glass.emissiveIntensity = b.lit ? glow * 2.4 : 0;
       b.smokeOn = !!b.smoke && !b.closed && h >= 5 && h < 20;
@@ -119,6 +158,7 @@ export class TownMap {
   /* ---------------------------------------------------------------- residents */
   resident(id) {
     let r = this.res[id]; if (r) return r;
+    lookFor(id, this.FS);   // a newcomer or a child gets a look of their own, made once from who they are
     const f = this.sc.figure(id, tok(`--r-${id}`) || '#8a7a6a');
     const tag = document.createElement('button'); tag.type = 'button'; tag.className = 't3-tag'; tag.style.setProperty('--rc', `var(--r-${id})`);
     tag.innerHTML = `<i></i>${esc(agentName(id))}<em></em>`; tag.addEventListener('click', () => { this.sc.follow(id); for (const x of Object.values(this.res)) x.tag.classList.toggle('following', x.id === id); this.openCard(id); });
@@ -176,7 +216,8 @@ export class TownMap {
         this.moveTo(r, loc, slot, x, z, Math.atan2(d.x - x, d.z - z) + Math.PI, false, 0);
       }
     }
-    for (const id of Object.keys(this.res)) if (!seen.has(id)) { const r = this.res[id]; r.f.root.visible = false; r.tag.hidden = true; }
+    // someone no longer in the list (moved away, died, or not yet arrived on a replayed day) leaves the stage
+    for (const id of Object.keys(this.res)) if (!seen.has(id)) { const r = this.res[id]; r.f.root.visible = false; r.tag.hidden = true; r.visible = false; r.placed = false; r.loc = null; }
     // two residents in conversation (spoke within the last 12 s) stand together, facing each other
     const now = performance.now(), gap = this.S.residents.talkGap;
     for (const [a, v] of Object.entries(this.talk)) {
@@ -334,6 +375,9 @@ export class TownMap {
     }
     for (const [id, pl] of Object.entries(this.places)) {
       const p = sc.project(pl.pos); pl.el.style.transform = `translate(${p.x}px,${p.y}px) translate(-50%,-100%)`; pl.el.style.opacity = p.visible ? 1 : 0;
+    }
+    for (const pin of Object.values(this.pins)) {
+      const p = sc.project(pin.pos); pin.el.style.transform = `translate(${p.x}px,${p.y}px) translate(-50%,-100%)`; pin.el.style.opacity = p.visible ? 1 : 0;
     }
     // bubbles: above their speaker; overlapping ones are nudged upward
     const placed = [];

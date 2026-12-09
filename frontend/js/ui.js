@@ -1,5 +1,5 @@
 // Small shared components.
-import {PORTRAIT, ensurePortraits} from './town3d/portraits.js';
+import {PORTRAIT, ensurePortrait} from './town3d/portraits.js';
 import {agentName} from './names.js';
 import {nav} from './store.js';
 import {Icon} from './icons.js';
@@ -12,8 +12,7 @@ export const tokenHex = name => getComputedStyle(document.documentElement).getPr
 // identity color; a colour dot until the portraits are ready.
 export const Avatar = {
   props: {id: String, size: {type: Number, default: 22}, framed: Boolean},
-  created() { ensurePortraits(); },
-  computed: { src() { return PORTRAIT[this.id]; } },
+  computed: { src() { ensurePortrait(this.id); return PORTRAIT[this.id]; } },
   template: `<span class="avatar" :class="{framed}" :style="{'--rc': 'var(--r-' + id + ')', width: size + 'px', height: size + 'px'}">
     <img v-if="src" :src="src" :width="size" :height="size" alt="" aria-hidden="true"><i v-else class="av-dot"></i></span>`,
 };
