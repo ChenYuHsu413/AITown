@@ -84,6 +84,12 @@ class AgentState:
     last_propose_day: int = -100
     heart_seek: dict = field(default_factory=dict)   # {"day", "tries", "next"}: today's looking-for-them
     low_mood_days: int = 0                  # consecutive days that closed in a low mood
+    pending_breakup: str = ""               # partner_id this agent has resolved to end things with
+    pending_reconcile: str = ""             # someone they are estranged from and mean to talk it out with
+    last_reconcile_day: int = -100
+    status: str = "here"                    # here | away (moved out of town) | dead
+    lives_with: str = ""                    # the partner they share a home with ("" = none)
+    home_before: str = ""                   # where they lived before moving in with someone
     # Social initiative (see decision.maybe_arrange_meetup): a standing appointment to
     # meet a friend at a place/time today. Both parties carry the mirror. Cleared when
     # kept or when the window lapses.

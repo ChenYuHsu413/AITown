@@ -15,6 +15,10 @@ What is eligible:
   confess   own romance >= CONFESS_ROMANCE and friendship >= CONFESS_FRIEND toward an
             eligible adult, neither side attached to someone, off the 14-day cooldown.
   propose   dating that person for DATING_TO_PARTNER_DAYS, own romance >= PARTNER_ROMANCE.
+  cohabit   a couple for COHABIT_DATING_DAYS, both sides' romance >= COHABIT_ROMANCE,
+            not yet sharing a home; whoever's dice come up moves in with the other.
+  breakup   in a couple, and own conflict toward the partner >= BREAKUP_CONFLICT or
+            own romance < BREAKUP_ROMANCE.
   <transition id>   the template's precondition holds and its maturity is ripe.
 """
 
@@ -37,8 +41,8 @@ DAY = 24 * 60
 
 @dataclass
 class Candidate:
-    key: str                  # "confess:<id>" | "propose:<id>" | "<transition id>"
-    kind: str                 # confess | propose | transition
+    key: str                  # "confess:<id>" | "propose:<id>" | "cohabit:<id>" | "breakup:<id>" | "<transition id>"
+    kind: str                 # confess | propose | cohabit | breakup | transition
     target: str               # the other resident, or the transition id
     margin: float             # points past the thing's own threshold
     parts: dict = field(default_factory=dict)   # what the margin was made of (for the record)
@@ -57,7 +61,8 @@ def present(agent: "Agent") -> bool:
 
 def romance_candidates(agent: "Agent", world: "World", now: int) -> list[Candidate]:
     st = agent.state
-    if st.pending_confession or st.pending_proposal or not romance_mod.is_adult(agent):
+    if (st.pending_confession or st.pending_proposal or st.pending_breakup
+            or not romance_mod.is_adult(agent)):
         return []
     day = now // DAY
     out: list[Candidate] = []
@@ -73,7 +78,22 @@ def romance_candidates(agent: "Agent", world: "World", now: int) -> list[Candida
             out.append(Candidate(f"confess:{other.id}", "confess", other.id,
                                  rel.romance - romance_mod.CONFESS_ROMANCE,
                                  {"romance": round(rel.romance, 1), "friendship": round(rel.friendship, 1)}))
-        elif (rel.romance_stage == "dating"
+        if rel.romance_stage in ("dating", "partners"):
+            together = day - rel.romance_stage_minute // DAY
+            worst = max(rel.conflict - pacing.BREAKUP_CONFLICT, pacing.BREAKUP_ROMANCE - rel.romance)
+            if rel.conflict >= pacing.BREAKUP_CONFLICT or rel.romance < pacing.BREAKUP_ROMANCE:
+                out.append(Candidate(f"breakup:{other.id}", "breakup", other.id, worst,
+                                     {"conflict": round(rel.conflict, 1), "romance": round(rel.romance, 1)}))
+                continue
+            theirs = other.rel(agent.id).romance
+            if (not st.lives_with and not other.state.lives_with
+                    and together >= pacing.COHABIT_DATING_DAYS
+                    and rel.romance >= pacing.COHABIT_ROMANCE and theirs >= pacing.COHABIT_ROMANCE):
+                out.append(Candidate(f"cohabit:{other.id}", "cohabit", other.id,
+                                     min(rel.romance, theirs) - pacing.COHABIT_ROMANCE,
+                                     {"romance": round(rel.romance, 1), "theirs": round(theirs, 1),
+                                      "together_days": together}))
+        if (rel.romance_stage == "dating"
                 and day - rel.romance_stage_minute // DAY >= romance_mod.DATING_TO_PARTNER_DAYS
                 and day - st.last_propose_day >= pacing.PROPOSE_COOLDOWN_DAYS
                 and rel.romance >= romance_mod.PARTNER_ROMANCE):

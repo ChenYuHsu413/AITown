@@ -49,8 +49,8 @@ DIALOGUE_INTIMATE_MIN_TURNS = _num("DIALOGUE_INTIMATE_MIN_TURNS", 4, int)   # co
 DIALOGUE_TELLS_MAX = _num("DIALOGUE_TELLS_MAX", 2, int)      # distinct news kept per speaker per conversation;
                                                              # answers to the listener's own question always land
 DIALOGUE_TENSE_TRUST_MARGIN = _num("DIALOGUE_TENSE_TRUST_MARGIN", 5.0)   # trust this close to a confide bar -> smart tier
-DIALOGUE_STORM_OFF_FRIENDSHIP = _num("DIALOGUE_STORM_OFF_FRIENDSHIP", 4.0)   # a walk-out costs both sides this
-DIALOGUE_STORM_OFF_TRUST = _num("DIALOGUE_STORM_OFF_TRUST", 3.0)
+DIALOGUE_STORM_OFF_FRIENDSHIP = _num("DIALOGUE_STORM_OFF_FRIENDSHIP", 8.0)   # a walk-out costs both sides this
+DIALOGUE_STORM_OFF_TRUST = _num("DIALOGUE_STORM_OFF_TRUST", 6.0)
 
 # ---- mood (agents/mood.py) -----------------------------------------------------------
 MOOD_TALK_WEIGHT = _num("MOOD_TALK_WEIGHT", 0.4)             # (own sentiment - 0.5) x this
@@ -92,3 +92,37 @@ LOW_MOOD_VALENCE = _num("LOW_MOOD_VALENCE", -0.15, float)      # a day that clos
 HEART_SEEK_TRIES = _num("HEART_SEEK_TRIES", 2, int)            # times a day one goes looking to confess / propose
 HEART_SEEK_GAP_MIN = _num("HEART_SEEK_GAP_MIN", 90, int)       # minutes between two such tries
 PROPOSE_COOLDOWN_DAYS = _num("PROPOSE_COOLDOWN_DAYS", 14, int)
+
+
+# ---- relationships break and change (agents/bonds.py) ----
+FRIEND_GAIN_TAPER_FROM = _num("FRIEND_GAIN_TAPER_FROM", 50.0)   # above this a warm talk earns x (100-f)/(100-this)
+FRIEND_FADE_PER_DAY = _num("FRIEND_FADE_PER_DAY", 0.2)          # every day, down to the stage's floor
+FRIEND_SILENT_DAYS = _num("FRIEND_SILENT_DAYS", 14, int)        # no talk this long ->
+FRIEND_DECAY_PER_DAY = _num("FRIEND_DECAY_PER_DAY", 0.6)        # ... this much a day instead
+STOOD_UP_FRIENDSHIP = _num("STOOD_UP_FRIENDSHIP", 5.0)          # a promised meeting that never happened
+STOOD_UP_TRUST = _num("STOOD_UP_TRUST", 4.0)
+BETRAYAL_TRUST = _num("BETRAYAL_TRUST", 30.0)                   # a confided secret leaked, found out
+BETRAYAL_FRIENDSHIP = _num("BETRAYAL_FRIENDSHIP", 20.0)
+BETRAYAL_CONFLICT = _num("BETRAYAL_CONFLICT", 25.0)
+ROMANCE_SILENT_DAYS = _num("ROMANCE_SILENT_DAYS", 10, int)      # a couple not speaking this long ->
+ROMANCE_DECAY_PER_DAY = _num("ROMANCE_DECAY_PER_DAY", 2.0)      # ... loses this much romance a day
+COHABIT_DATING_DAYS = _num("COHABIT_DATING_DAYS", 14, int)
+COHABIT_ROMANCE = _num("COHABIT_ROMANCE", 65.0)                 # both sides at/above this
+BREAKUP_CONFLICT = _num("BREAKUP_CONFLICT", 45.0)               # own conflict toward the partner at/above this
+BREAKUP_ROMANCE = _num("BREAKUP_ROMANCE", 35.0)                 # ... or own romance below this
+BREAKUP_FRIEND_HIT = _num("BREAKUP_FRIEND_HIT", 30.0)
+BREAKUP_TRUST_HIT = _num("BREAKUP_TRUST_HIT", 25.0)
+BREAKUP_AVOID_DAYS = _num("BREAKUP_AVOID_DAYS", 14, int)
+BREAKUP_MOOD_LEAVER = _num("BREAKUP_MOOD_LEAVER", 0.2)
+BREAKUP_MOOD_LEFT = _num("BREAKUP_MOOD_LEFT", 0.5)
+JEALOUSY_CONFLICT = _num("JEALOUSY_CONFLICT", 12.0)
+JEALOUSY_MOOD = _num("JEALOUSY_MOOD", 0.3)
+ESTRANGE_CONFLICT = _num("ESTRANGE_CONFLICT", 60.0)
+RECONCILE_CONFLICT_TO = _num("RECONCILE_CONFLICT_TO", 25.0)     # a talk that goes well brings conflict down to this
+RECONCILE_BASE_P = _num("RECONCILE_BASE_P", 0.05)               # daily chance of going to talk it out:
+RECONCILE_AGREEABLE_P = _num("RECONCILE_AGREEABLE_P", 0.20)     #   + this x own agreeableness
+RECONCILE_DAY_P = _num("RECONCILE_DAY_P", 0.02)                 #   + this per day estranged
+RECONCILE_MAX_P = _num("RECONCILE_MAX_P", 0.6)
+RECONCILE_COOLDOWN_DAYS = _num("RECONCILE_COOLDOWN_DAYS", 4, int)
+RECONCILE_SENTIMENT = _num("RECONCILE_SENTIMENT", 0.5)          # both sides' own sentiment at/above this
+RECONCILE_CONFLICT_SIGNAL = _num("RECONCILE_CONFLICT_SIGNAL", 0.4)   # and neither side's friction at/above this

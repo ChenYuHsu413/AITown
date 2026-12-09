@@ -152,7 +152,7 @@ class Proposal(unittest.TestCase):
 
     def test_eligible_after_dating_long_enough(self):
         keys = [c.key for c in life_mod.candidates(self.a, self.world, self.engine.decisions.secrets, NOW)]
-        self.assertEqual(keys, ["propose:azong"])
+        self.assertIn("propose:azong", keys)
         self.a.rel("azong").romance_stage_minute = NOW - 5 * DAY_MIN
         self.assertEqual(life_mod.candidates(self.a, self.world, self.engine.decisions.secrets, NOW), [])
 

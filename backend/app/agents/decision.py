@@ -35,6 +35,7 @@ from ..social.rumors import RumorRegistry
 from ..social.secrets import SecretRegistry
 from ..world.world import Observation, World
 from . import actions as actions_mod
+from . import bonds as bonds_mod
 from . import chapters as chapters_mod
 from . import dayplan as dayplan_mod
 from . import life as life_mod
@@ -813,8 +814,7 @@ class DecisionEngine:
             # gave up (source unreachable) -> fall through to the routine
 
         # ---- Level 2 (resume): something to say to someone (confession / proposal) ----
-        if (agent.state.pending_confession or agent.state.pending_proposal) \
-                and agent.state.current_action != "sleep":
+        if self._heart_of(agent)[1] and agent.state.current_action != "sleep":
             heart_dec = self._resume_heart(agent, world, now)
             if heart_dec is not None:
                 self.traces.append(DecisionTrace(
@@ -1152,6 +1152,8 @@ class DecisionEngine:
         a stranger) and dampens for quiet personalities. Deterministic per
         (pair, minute) so mock runs stay reproducible."""
         rel = agent.relationships.get(partner_id)
+        if rel is not None and rel.estranged:      # bad blood: neither seeks the other out
+            return False
         f = rel.friendship if rel is not None else 30.0
         p = 1.0 if f >= SOCIAL_TIER_FRIEND else 0.6 if f >= SOCIAL_TIER_ACQUAINT else 0.3
         if agent.profile.extraversion < INTROVERT_EXTRAVERSION:
@@ -1327,7 +1329,7 @@ class DecisionEngine:
             if other.id == agent.id or other.state.pending_meetup is not None:
                 continue
             rel = agent.relationships.get(other.id)   # read-only: don't create empty entries
-            if rel is None or rel.friendship < MEETUP_FRIEND_MIN:
+            if rel is None or rel.estranged or rel.friendship < MEETUP_FRIEND_MIN:
                 continue
             if day - st.meetup_with_day.get(other.id, -100) < MEETUP_PAIR_COOLDOWN:
                 continue
@@ -1370,6 +1372,10 @@ class DecisionEngine:
             minute=now, importance=4, kind="conversation", tags=["promise"],
             text=texts.T("promise_missed", other=m["partner"], loc=m["location"])))
         mood_mod.nudge(agent, -pacing.MOOD_PROMISE_MISSED, texts.T("note_promise_missed", other=m["partner"]))
+        stood = agent.rel(m["partner"])       # being stood up costs: on this side, by this side's own count
+        stood.friendship -= pacing.STOOD_UP_FRIENDSHIP
+        stood.trust -= pacing.STOOD_UP_TRUST
+        stood.clamp()
         if m.get("missed_reported"):
             return
         if partner_pm and partner_pm.get("partner") == agent.id and partner_pm.get("minute") == m.get("minute"):
@@ -1930,20 +1936,7 @@ class DecisionEngine:
         if confession:
             fr = a if confession["from"] == a.id else b
             to = b if fr is a else a
-            if confession["kind"] == "propose":
-                mine = (f"You have decided this is the moment to ask {to.name} to make it permanent -- "
-                        f"to be partners for good. Sincere, a little nervous.")
-                theirs = ((f"If {fr.name} asks to make it permanent: you want that too, and you say yes, warmly.")
-                          if confession["accepted"] else
-                          (f"If {fr.name} asks to make it permanent: you are not ready for that yet, and you "
-                           f"say so gently and honestly -- you are not ending things between you."))
-            else:
-                mine = (f"You have decided this is the moment to tell {to.name} you have romantic feelings "
-                        f"for them -- sincere, a little nervous.")
-                theirs = ((f"If {fr.name} opens up about romantic feelings: you feel the same way, and you say "
-                           f"yes, warmly.") if confession["accepted"] else
-                          (f"If {fr.name} opens up about romantic feelings: you don't feel the same, and you "
-                           f"turn them down gently and kindly, never cruelly."))
+            mine, theirs = self._heart_intents(confession, fr, to)
             (a_intents if fr is a else b_intents).append(mine)
             (a_intents if to is a else b_intents).append(theirs)
             first, second = fr, to
@@ -2013,7 +2006,8 @@ class DecisionEngine:
     # (a confession scene arrives as an explicit intent), never a line's whim.
     _ROMANCE_PHRASE = {"crushing": "you have feelings for them that you have not told them, "
                                    "and you are not ready to say them out loud",
-                       "dating": "you two are dating", "partners": "you two are partners"}
+                       "dating": "you two are dating", "partners": "you two are partners",
+                       "ended": "you two used to be a couple; it is over"}
 
     def _speaker_ctx(self, me: Agent, other: Agent, world: World, now: int, mems: list,
                      impression: str | None, intents: list, role: str, scene: dict,
@@ -2053,7 +2047,10 @@ class DecisionEngine:
             "time": scene["time"], "place": scene["place"], "nearby": scene["nearby"],
             "objects": list(scene.get("objects") or []),
             "bond": transitions_mod.rel_stage(rel.friendship),
-            "romance": self._ROMANCE_PHRASE.get(getattr(rel, "romance_stage", "") or "", ""),
+            # Nothing of the romance track reaches a prompt unless both are adults in it.
+            "romance": (self._ROMANCE_PHRASE.get(getattr(rel, "romance_stage", "") or "", "")
+                        if romance_mod.eligible_pair(me, other) else ""),
+            "estranged": bool(rel.estranged),
             "impression": impression, "memories": list(mems), "recent": recent,
             "wishes": wishes, "private": private, "intents": list(intents), "role": role,
         }
@@ -2258,8 +2255,17 @@ class DecisionEngine:
         # other warm exchange nudges the track and may tip a side into crushing.
         romance_events: list[dict] = []
         if plan.confession is not None:
-            settle = self._settle_proposal if plan.confession.get("kind") == "propose" else self._settle_confession
-            romance_events.append(settle(world, plan.confession, now))
+            kind = plan.confession.get("kind", "confess")
+            if kind == "breakup":
+                romance_events += self._settle_breakup(world, plan.confession, now)
+            elif kind == "reconcile":
+                sides = {x.id: (per_side.get(x.id) or signals) for x in (a, b)}
+                romance_events.append(self._settle_reconcile(
+                    world, plan.confession, sides, any(t.get("storm_off") for t in turns), now))
+            elif kind == "propose":
+                romance_events.append(self._settle_proposal(world, plan.confession, now))
+            else:
+                romance_events.append(self._settle_confession(world, plan.confession, now))
         else:
             self._grow_romance(a, b, world, signals["sentiment"], bool(plan.confided), now)
 
@@ -2569,9 +2575,9 @@ class DecisionEngine:
 
         rel_ab = a.rel(b.id)
         if is_betrayal:
-            rel_ab.trust -= 20
-            rel_ab.friendship -= 12
-            rel_ab.conflict += 15
+            rel_ab.trust -= pacing.BETRAYAL_TRUST
+            rel_ab.friendship -= pacing.BETRAYAL_FRIENDSHIP
+            rel_ab.conflict += pacing.BETRAYAL_CONFLICT
             rel_ba = b.rel(a.id)
             rel_ba.conflict += 6          # the shame of being caught betraying a confidence
             rel_ba.clamp()
@@ -2793,15 +2799,45 @@ class DecisionEngine:
                                     text=texts.T("resolved_propose", other=target.id)))
         print(f"[life] {agent.id} will propose to {target.id}", flush=True)
 
+    def arm_breakup(self, agent: Agent, target: Agent, now: int) -> None:
+        agent.state.pending_breakup = target.id
+        agent.state.heart_seek = {}
+        agent.memory.add(MemoryItem(minute=now, importance=8, kind="reflection",
+                                    text=texts.T("resolved_breakup", other=target.id)))
+        print(f"[life] {agent.id} will end things with {target.id}", flush=True)
+
+    def arm_reconcile(self, agent: Agent, target: Agent, now: int) -> None:
+        agent.state.pending_reconcile = target.id
+        agent.state.last_reconcile_day = now // (24 * 60)
+        agent.state.heart_seek = {}
+        agent.memory.add(MemoryItem(minute=now, importance=6, kind="reflection",
+                                    text=texts.T("resolved_reconcile", other=target.id)))
+        print(f"[bonds] {agent.id} will try to talk it out with {target.id}", flush=True)
+
+    _HEART_FIELDS = (("breakup", "pending_breakup"), ("confess", "pending_confession"),
+                     ("propose", "pending_proposal"), ("reconcile", "pending_reconcile"))
+
+    def _heart_of(self, agent: Agent) -> tuple[str, str]:
+        """(kind, the other's id) of what this resident is carrying to say, or ("", "")."""
+        for kind, attr in self._HEART_FIELDS:
+            tid = getattr(agent.state, attr)
+            if tid:
+                return kind, tid
+        return "", ""
+
+    def _drop_heart(self, agent: Agent, kind: str) -> None:
+        setattr(agent.state, dict(self._HEART_FIELDS)[kind], "")
+
     def _resume_heart(self, agent: Agent, world: World, now: int) -> Decision | None:
-        """Carrying a confession or a proposal: talk if the other is right here, go
-        to where they are a couple of times a day otherwise. Never gives up on its
-        own -- a day that doesn't work out leaves it for tomorrow."""
+        """Carrying something to say to one person -- a confession, a proposal, an
+        ending, an attempt to talk it out: talk if they are right here, go to where
+        they are a couple of times a day otherwise. Never gives up on its own -- a
+        day that doesn't work out leaves it for tomorrow."""
         st = agent.state
-        tid = st.pending_confession or st.pending_proposal
+        kind, tid = self._heart_of(agent)
         target = world.agents.get(tid)
-        if target is None or not life_mod.present(target) or self._heart_moot(agent, target):
-            st.pending_confession = st.pending_proposal = ""     # nothing left to say, or nobody to say it to
+        if target is None or not life_mod.present(target) or self._heart_moot(agent, target, kind):
+            self._drop_heart(agent, kind)      # nothing left to say, or nobody to say it to
             return None
         if target.state.current_action == "sleep":
             return None
@@ -2820,33 +2856,96 @@ class DecisionEngine:
                         narrative_verb="seek_out", narrative_target=target.id)
 
     @staticmethod
-    def _heart_moot(agent: Agent, target: Agent) -> bool:
+    def _heart_moot(agent: Agent, target: Agent, kind: str) -> bool:
         """What they meant to say has been overtaken: a confession to someone they are
         already with (the other got there first) or made while now with someone else;
-        a proposal to someone they are no longer dating."""
-        st, stage = agent.state, agent.rel(target.id).romance_stage
-        if st.pending_confession:
-            return stage in ("dating", "partners") or bool(romance_mod.attached_to(agent))
-        return stage != "dating"
+        a proposal or an ending with someone they are no longer with; a talking-out
+        with someone they are no longer at odds with."""
+        rel = agent.rel(target.id)
+        if kind == "confess":
+            return rel.romance_stage in ("dating", "partners", "ended") or bool(romance_mod.attached_to(agent))
+        if kind == "propose":
+            return rel.romance_stage != "dating"
+        if kind == "breakup":
+            return rel.romance_stage not in ("dating", "partners")
+        return not rel.estranged
 
     def _heart_scene(self, a: Agent, b: Agent) -> dict | None:
-        """If either came to confess or to propose, this talk is that scene. The
-        answer is the other's own: read off their own feelings, by rule."""
+        """If either came with something to say, this talk is that scene. Whatever
+        answer there is belongs to the other: read off their own feelings by rule (a
+        confession, a proposal), or simply theirs to give (an ending, a talking-out)."""
         for fr, to in ((a, b), (b, a)):
-            if (fr.state.pending_confession == to.id or fr.state.pending_proposal == to.id) \
-                    and self._heart_moot(fr, to):
-                fr.state.pending_confession = fr.state.pending_proposal = ""
+            kind, tid = self._heart_of(fr)
+            if tid == to.id and self._heart_moot(fr, to, kind):
+                self._drop_heart(fr, kind)
         for fr, to in ((a, b), (b, a)):
-            if fr.state.pending_confession == to.id:
+            kind, tid = self._heart_of(fr)
+            if tid != to.id:
+                continue
+            scene = {"kind": kind, "from": fr.id, "to": to.id, "from_name": fr.name, "to_name": to.name}
+            if kind == "confess":
                 other = romance_mod.attached_to(to)
-                return {"kind": "confess", "from": fr.id, "to": to.id, "from_name": fr.name, "to_name": to.name,
-                        "accepted": (to.rel(fr.id).romance >= romance_mod.ACCEPT_ROMANCE
-                                     and other in ("", fr.id) and romance_mod.eligible_pair(fr, to))}
-            if fr.state.pending_proposal == to.id:
-                return {"kind": "propose", "from": fr.id, "to": to.id, "from_name": fr.name, "to_name": to.name,
-                        "accepted": (fr.rel(to.id).romance_stage == "dating"
-                                     and to.rel(fr.id).romance >= romance_mod.PARTNER_ROMANCE)}
+                scene["accepted"] = (to.rel(fr.id).romance >= romance_mod.ACCEPT_ROMANCE
+                                     and other in ("", fr.id) and romance_mod.eligible_pair(fr, to))
+            elif kind == "propose":
+                scene["accepted"] = to.rel(fr.id).romance >= romance_mod.PARTNER_ROMANCE
+            return scene
         return None
+
+    @staticmethod
+    def _heart_intents(scene: dict, fr: Agent, to: Agent) -> tuple[str, str]:
+        """(what the one who came has decided, what the other knows going in)."""
+        kind = scene["kind"]
+        if kind == "propose":
+            return ((f"You have decided this is the moment to ask {to.name} to make it permanent -- "
+                     f"to be partners for good. Sincere, a little nervous."),
+                    (f"If {fr.name} asks to make it permanent: you want that too, and you say yes, warmly.")
+                    if scene["accepted"] else
+                    (f"If {fr.name} asks to make it permanent: you are not ready for that yet, and you "
+                     f"say so gently and honestly -- you are not ending things between you."))
+        if kind == "breakup":
+            return ((f"You have decided to end your romantic relationship with {to.name}. Say it plainly "
+                     f"and honestly, without cruelty. You are telling them, not asking."),
+                    (f"{fr.name} has come with something heavy to say about the two of you. "
+                     f"How you take it is yours."))
+        if kind == "reconcile":
+            return ((f"You came to talk things out with {to.name}: the bad blood between you has gone on "
+                     f"long enough. Say your part honestly; how they take it is up to them."),
+                    (f"{fr.name} sought you out; it seems to be about the bad blood between you. "
+                     f"How you answer is yours."))
+        return ((f"You have decided this is the moment to tell {to.name} you have romantic feelings "
+                 f"for them -- sincere, a little nervous."),
+                (f"If {fr.name} opens up about romantic feelings: you feel the same way, and you say "
+                 f"yes, warmly.") if scene["accepted"] else
+                (f"If {fr.name} opens up about romantic feelings: you don't feel the same, and you "
+                 f"turn them down gently and kindly, never cruelly."))
+
+    def _settle_breakup(self, world: World, scene: dict, now: int) -> list[dict]:
+        a, b = world.agents[scene["from"]], world.agents[scene["to"]]
+        a.state.pending_breakup = ""
+        bonds_mod.break_up(a, b, now)
+        out = [{"verb": "broke_up", "a": a.id, "b": b.id}]
+        moved = bonds_mod.move_apart(a, b, now)
+        if moved is not None:
+            out.append({"verb": "moved_apart", "a": moved[0].id, "b": (b if moved[0] is a else a).id,
+                        "location": moved[1]})
+        return out
+
+    def _settle_reconcile(self, world: World, scene: dict, sides: dict, stormed: bool, now: int) -> dict:
+        """A talking-out goes well when both sides' OWN lines carried it: each one's
+        sentiment at/above the bar, neither one's friction past it, nobody walking
+        out. Otherwise nothing changes and the one who tried waits before trying again."""
+        a, b = world.agents[scene["from"]], world.agents[scene["to"]]
+        a.state.pending_reconcile = ""
+        ok = not stormed and all(
+            float(s.get("sentiment", 0)) >= pacing.RECONCILE_SENTIMENT
+            and float(s.get("conflict_signal", 0)) < pacing.RECONCILE_CONFLICT_SIGNAL for s in sides.values())
+        if ok:
+            bonds_mod.reconciled(a, b, now)
+            return {"verb": "reconciled", "a": a.id, "b": b.id}
+        a.memory.add(MemoryItem(minute=now, importance=5, kind="reflection",
+                                text=texts.T("reconcile_failed", other=b.id)))
+        return {"verb": "reconcile_failed", "a": a.id, "b": b.id}
 
     def _biography(self, agent: Agent, text: str, now: int, *about: str) -> None:
         """A line of this resident's own life story: near-permanent, surfacing when

@@ -20,7 +20,10 @@ import random
 from dataclasses import dataclass, field
 from typing import Callable
 
+from ..agents import actions as actions_mod
+from ..agents import bonds as bonds_mod
 from ..agents import chapters as chapters_mod
+from ..agents import transitions as transitions_mod
 from .. import pacing
 from ..agents import dayplan as dayplan_mod
 from ..agents import mood as mood_mod
@@ -178,6 +181,13 @@ _EN_TEMPLATES = {
     "romance_rejected": "{actor} confessed to {target}, but it wasn't mutual",
     "romance_partners": "{actor} and {target} made it official",
     "proposal_waits": "{actor} asked {target} to make it permanent; not yet",
+    "moved_in": "{actor} moved in with {target} at {loc}",
+    "moved_apart": "{actor} moved back to {loc}",
+    "broke_up": "{actor} ended things with {target}",
+    "jealous": "{actor} took the news about {target} hard",
+    "estranged": "{actor} and {target} are no longer on speaking terms",
+    "reconciled": "{actor} and {target} talked it out",
+    "reconcile_failed": "{actor} tried to talk things out with {target}; it did not work",
     "breakdown": "Something broke down at {loc}",
     "repaired": "{actor} repaired the equipment at {loc}",
     "meetup_arranged": "{actor} and {target} arranged to meet at {loc}",
@@ -206,6 +216,7 @@ CHRONICLE_VERBS = {
     "rain_start", "rain_end", "festival_start", "festival_end",
     "leak", "secret_born", "week_close", "transition", "milestone",
     "romance_dating", "romance_rejected", "romance_partners", "proposal_waits", "breakdown", "repaired",
+    "moved_in", "moved_apart", "broke_up", "jealous", "estranged", "reconciled", "reconcile_failed",
     "met_up", "chapter_closed", "chapter_started", "stormed_off", "promise_missed", "skipped_work", "made_object",
 }
 CHRONICLE_ICONS = {
@@ -213,7 +224,8 @@ CHRONICLE_ICONS = {
     "broke": "💸", "rain_start": "🌧️", "rain_end": "🌤️", "festival_start": "🎉",
     "festival_end": "🎏", "leak": "🕳️", "secret_born": "🔒", "week_close": "📅",
     "transition": "🔀", "milestone": "🤝",
-    "romance_dating": "💕", "romance_rejected": "💔", "romance_partners": "💍", "proposal_waits": "💍",
+    "romance_dating": "💕", "romance_rejected": "💔", "romance_partners": "💍", "proposal_waits": "💍", "moved_in": "🏠", "moved_apart": "📦", "broke_up": "💔",
+    "jealous": "🌧️", "estranged": "🧊", "reconciled": "🤝", "reconcile_failed": "🤝",
     "breakdown": "🛠️", "repaired": "🔧", "met_up": "🫂", "stormed_off": "💢", "promise_missed": "⌛", "skipped_work": "🛋️", "made_object": "🪧",
     "chapter_closed": "📖", "chapter_started": "📗",
 }
@@ -584,6 +596,7 @@ class SimulationEngine:
         # Irreversible things -- a confession, a proposal, a life change -- are rolled
         # by rule (agents/life.py); a life change that comes up applies right below.
         self._roll_life_events()
+        self._settle_bonds()
         # Staged life changes take effect now, on the clean day boundary.
         self._apply_pending_transitions()
         # Interludes that have run their course lapse into ordinary days.
@@ -749,10 +762,47 @@ class SimulationEngine:
                 self.decisions.arm_confession(agent, self.world.agents[hit.target], self.now)
             elif hit.kind == "propose":
                 self.decisions.arm_proposal(agent, self.world.agents[hit.target], self.now)
+            elif hit.kind == "breakup":
+                self.decisions.arm_breakup(agent, self.world.agents[hit.target], self.now)
+            elif hit.kind == "cohabit":
+                host = self.world.agents[hit.target]
+                home = bonds_mod.move_in(agent, host, self.now)
+                self._publish("system", "moved_in", actor=agent, target=host, location_id=home)
             else:
                 agent.state.pending_transition = hit.target
                 agent.state.pending_transition_reason = ""
                 print(f"[life] {agent.id}: '{hit.target}' is ripe ({hit.parts}) -- applies now", flush=True)
+
+    def _settle_bonds(self) -> None:
+        """Relationships break and change (agents/bonds.py): the daily fade, a couple
+        gone silent, pairs whose conflict has turned to bad blood, and whether anyone
+        estranged goes to talk it out today."""
+        w, now, day = self.world, self.now, self.now // DAY_MIN
+        before = {(a.id, oid): transitions_mod.rel_stage(r.friendship)
+                  for a in w.agents.values() for oid, r in a.relationships.items()}
+        bonds_mod.fade_friendships(w, now)
+        bonds_mod.fade_romance(w, now)
+        for a in w.agents.values():                     # a fade that crosses a stage is a beat
+            for oid, r in a.relationships.items():
+                b = w.agents.get(oid)
+                if b is not None and transitions_mod.rel_stage(r.friendship) != before[(a.id, oid)]:
+                    m = self.decisions._detect_milestone(a, b, r.friendship + 1, now)
+                    if m:
+                        self._publish_milestone(a, b, m)
+        for a, b in bonds_mod.new_estrangements(w, now):
+            self._publish("system", "estranged", actor=a, target=b, location_id=a.state.location)
+        for a in w.agents.values():
+            st = a.state
+            if (st.status != "here" or self.decisions._heart_of(a)[1]
+                    or day - st.last_reconcile_day < pacing.RECONCILE_COOLDOWN_DAYS):
+                continue
+            for oid, r in a.relationships.items():
+                b = w.agents.get(oid)
+                if r.estranged and b is not None and b.state.status == "here" \
+                        and actions_mod._roll("reconcile", self.run_seed, a.id, oid, day) \
+                        < bonds_mod.reconcile_chance(a, oid, now):
+                    self.decisions.arm_reconcile(a, b, now)
+                    break
 
     def _transition_note(self, tid: str, first_person: bool) -> str:
         if texts.zh_native():
@@ -948,6 +998,11 @@ class SimulationEngine:
                 or b.id in self._in_dialogue or a.id in self._in_dialogue):
             # Partner (or self) got occupied since the decision; retry shortly.
             self.scheduler.schedule(a.id, self.now + 5)
+            return
+        if (a.rel(b.id).estranged and not confront_text
+                and self.decisions._heart_of(a)[1] != b.id and self.decisions._heart_of(b)[1] != a.id):
+            # Bad blood: the two don't strike up a conversation (see agents/bonds.py).
+            self.scheduler.schedule(a.id, self.now + 30)
             return
         plan = await self.decisions.start_conversation(
             a, b, self.world, self.now,
@@ -1611,12 +1666,17 @@ class SimulationEngine:
         return n
 
     def _publish_romance(self, ev: dict, minute: int | None = None) -> None:
-        """A public romance beat: dating / rejection / partnership. (A crush stays
-        private -- it plants a secret, never a chronicle line.)"""
+        """A public beat of the heart: dating / rejection / partnership / an ending /
+        a talking-out. (A crush stays private -- it plants a secret, never a chronicle
+        line.) A new couple also lands on whoever else had feelings for either."""
         a = self.world.agents.get(ev["a"])
         b = self.world.agents.get(ev["b"])
         self._publish("system", ev["verb"], actor=a, target=b,
-                      location_id=a.state.location if a else "", minute=minute)
+                      location_id=ev.get("location") or (a.state.location if a else ""), minute=minute)
+        if ev["verb"] == "romance_dating" and a is not None and b is not None:
+            for x, loved in bonds_mod.jealousy(self.world, a, b, self.now if minute is None else minute):
+                self._publish("system", "jealous", actor=x, target=loved,
+                              location_id=x.state.location, minute=minute)
 
     def _publish_milestone(self, a: Agent, b: Agent, m: dict, minute: int | None = None) -> None:
         """A relationship stage-change: one chronicle beat + a memory for each side.

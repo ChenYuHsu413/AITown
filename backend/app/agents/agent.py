@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from .chapters import Chapter, ChapterRecord
 from .core import AgentState, EpisodicMemory, Profile, SemanticMemory
 from .routine import Routine
+from .. import pacing
 from .wishes import Wish
 
 
@@ -22,8 +23,11 @@ class Relationship:
     # Romance track -- fully independent of friendship/trust. Directional (a one-sided
     # crush is real); the stage is pair-level (kept equal both ways). See romance.py.
     romance: float = 0.0       # 0..100
-    romance_stage: str = "none"          # none | crushing | dating | partners
+    romance_stage: str = "none"          # none | crushing | dating | partners | ended
     romance_stage_minute: int = -1       # when the current stage began
+    # Bad blood (see agents/bonds.py): while set, the two do not seek each other out.
+    estranged: bool = False
+    estranged_day: int = -1
 
     def clamp(self) -> None:
         self.friendship = max(0.0, min(100.0, self.friendship))
@@ -92,6 +96,11 @@ class Agent:
             if dc > 0:               # more conflict lands harder when the impression is already bad
                 dc *= 1.3
 
+        # The closer two already are, the less one more warm talk adds: without this
+        # every pair that talks at all ends at 100 and the number says nothing.
+        taper = pacing.FRIEND_GAIN_TAPER_FROM
+        if df > 0 and r.friendship > taper:
+            df *= max(0.0, (100.0 - r.friendship) / (100.0 - taper))
         r.friendship += df
         r.trust += dt
         r.conflict += dc

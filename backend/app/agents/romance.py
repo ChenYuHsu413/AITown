@@ -47,7 +47,7 @@ IGNITE_ROMANCE_KICK = 12.0    # the spark itself: proximity-born attraction, bef
 
 AGE_GAP_MAX = 20              # absurd pairings (19 vs 61) are excluded outright
 
-STAGES = ("none", "crushing", "dating", "partners")
+STAGES = ("none", "crushing", "dating", "partners", "ended")
 
 
 def stage_rank(stage: str) -> int:

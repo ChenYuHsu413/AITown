@@ -356,6 +356,8 @@ def dialogue_turn_prompt(ctx: dict, history: list[dict], turn_no: int, max_turns
     bond = f"To you, {other} is {_BOND_PHRASE.get(ctx.get('bond', ''), 'someone you know')}"
     if ctx.get("romance"):
         bond += f" ({ctx['romance']})"
+    if ctx.get("estranged"):
+        bond += " -- there is bad blood between you two right now"
     lines.append(bond + ".")
     if ctx.get("impression"):
         lines.append(f"Your lasting impression of {other}: \"{ctx['impression']}\"")

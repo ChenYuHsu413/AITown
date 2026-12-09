@@ -38,6 +38,7 @@ MAJOR = frozenset({
     "confronted",
     "romance_dating", "romance_rejected", "romance_partners", "proposal_waits",
     "transition",
+    "moved_in", "broke_up", "estranged", "reconciled",
 })
 # notable: a setback, a relationship changing stage, a secret told, a first
 # conversation -- plus the two world-sized beats the spec's list leaves unnamed (a
@@ -45,7 +46,7 @@ MAJOR = frozenset({
 # background.
 NOTABLE = frozenset({
     "wish_frustrated",
-    "milestone",
+    "milestone", "jealous", "moved_apart", "reconcile_failed",
     "confide", "leak",
     "landmark_done",
     "stormed_off", "promise_made", "promise_missed", "skipped_work", "made_object",
@@ -79,6 +80,14 @@ _PHRASES: dict[str, tuple[str, str]] = {
     "romance_partners": ("{a} and {b} decided to make it permanent", "{a}和{b}決定長長久久"),
     "proposal_waits": ("{a} asked {b} to make it permanent; {b} was not ready yet",
                        "{a}問{b}願不願意長長久久,{b}說還沒準備好"),
+    "moved_in": ("{a} moved in with {b}", "{a}搬去和{b}一起住了"),
+    "moved_apart": ("{a} moved back to {loc}", "{a}搬回{loc}住了"),
+    "broke_up": ("{a} and {b} broke up", "{a}和{b}分手了"),
+    "jealous": ("{a} took the news about {b} hard", "{a}聽到{b}的消息,心裡很不是滋味"),
+    "estranged": ("{a} and {b} are no longer on speaking terms", "{a}和{b}鬧僵了"),
+    "reconciled": ("{a} and {b} talked it out", "{a}和{b}把話說開了"),
+    "reconcile_failed": ("{a} tried to talk things out with {b}, and it did not work",
+                         "{a}想和{b}把話說開,這次沒有成功"),
     "milestone:up": ("{a} and {b} grew closer", "{a}和{b}的關係更近了一步"),
     "milestone:distant": ("{a} and {b} drifted apart", "{a}和{b}漸漸疏遠了"),
     "confide": ("{a} opened up to {b}", "{a}向{b}吐露了心事"),
