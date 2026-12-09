@@ -77,3 +77,18 @@ FREE_ACTION_MAX_COST = _num("FREE_ACTION_MAX_COST", 30, int) # money one doing m
 ACTION_WITNESS_P = _num("ACTION_WITNESS_P", 0.5)             # someone present notices the doing
 OBJECT_NOTICE_P = _num("OBJECT_NOTICE_P", 0.6)               # a passer-by takes in a public object
 OBJECTS_PER_PLACE = _num("OBJECTS_PER_PLACE", 8, int)        # older objects beyond this fade from the scene
+
+
+# ---- life events: irreversible things are rolled by rule (agents/life.py) ----
+# Once a thing is eligible it is rolled once a day:
+#   p = LIFE_BASE_P + LIFE_DAY_P * days_eligible + LIFE_MARGIN_P * (margin / 10), capped.
+# So something just over its threshold happens about a week after it became possible.
+LIFE_BASE_P = _num("LIFE_BASE_P", 0.15, float)
+LIFE_DAY_P = _num("LIFE_DAY_P", 0.05, float)
+LIFE_MARGIN_P = _num("LIFE_MARGIN_P", 0.10, float)       # per 10 points above the threshold
+LIFE_MAX_P = _num("LIFE_MAX_P", 0.9, float)
+MATURITY_THRESHOLD = _num("MATURITY_THRESHOLD", 50.0, float)   # a life change is ripe at this many points
+LOW_MOOD_VALENCE = _num("LOW_MOOD_VALENCE", -0.15, float)      # a day that closes at/below this was a low day
+HEART_SEEK_TRIES = _num("HEART_SEEK_TRIES", 2, int)            # times a day one goes looking to confess / propose
+HEART_SEEK_GAP_MIN = _num("HEART_SEEK_GAP_MIN", 90, int)       # minutes between two such tries
+PROPOSE_COOLDOWN_DAYS = _num("PROPOSE_COOLDOWN_DAYS", 14, int)

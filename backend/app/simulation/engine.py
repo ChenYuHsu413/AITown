@@ -76,7 +76,7 @@ try:
 except ValueError:
     DIALOGUE_RETRY_WAIT_S = 30.0
 REFLECT_TIMEOUT_S = 45.0       # wall-clock: a reflection past this is abandoned (retried, see below)
-# Reflection patient retry (task 3, mirrors dialogue): belief/secret/life_decision
+# Reflection patient retry (task 3, mirrors dialogue): belief/secret
 # quality must never be a canned mock line, so a whole-chain failure brews a pause and
 # re-runs the chain. If every round is still exhausted, the reflection is simply SKIPPED
 # this round (no mock floor) -- unlike a dialogue, a missed reflection just happens again
@@ -177,6 +177,7 @@ _EN_TEMPLATES = {
     "romance_dating": "{actor} and {target} are together now",
     "romance_rejected": "{actor} confessed to {target}, but it wasn't mutual",
     "romance_partners": "{actor} and {target} made it official",
+    "proposal_waits": "{actor} asked {target} to make it permanent; not yet",
     "breakdown": "Something broke down at {loc}",
     "repaired": "{actor} repaired the equipment at {loc}",
     "meetup_arranged": "{actor} and {target} arranged to meet at {loc}",
@@ -204,7 +205,7 @@ CHRONICLE_VERBS = {
     "confide", "confronted", "landmark_done", "belief", "broke",
     "rain_start", "rain_end", "festival_start", "festival_end",
     "leak", "secret_born", "week_close", "transition", "milestone",
-    "romance_dating", "romance_rejected", "romance_partners", "breakdown", "repaired",
+    "romance_dating", "romance_rejected", "romance_partners", "proposal_waits", "breakdown", "repaired",
     "met_up", "chapter_closed", "chapter_started", "stormed_off", "promise_missed", "skipped_work", "made_object",
 }
 CHRONICLE_ICONS = {
@@ -212,7 +213,7 @@ CHRONICLE_ICONS = {
     "broke": "💸", "rain_start": "🌧️", "rain_end": "🌤️", "festival_start": "🎉",
     "festival_end": "🎏", "leak": "🕳️", "secret_born": "🔒", "week_close": "📅",
     "transition": "🔀", "milestone": "🤝",
-    "romance_dating": "💕", "romance_rejected": "💔", "romance_partners": "💍",
+    "romance_dating": "💕", "romance_rejected": "💔", "romance_partners": "💍", "proposal_waits": "💍",
     "breakdown": "🛠️", "repaired": "🔧", "met_up": "🫂", "stormed_off": "💢", "promise_missed": "⌛", "skipped_work": "🛋️", "made_object": "🪧",
     "chapter_closed": "📖", "chapter_started": "📗",
 }
@@ -320,6 +321,7 @@ class SimulationEngine:
         self._planning: set[str] = set()
         self.plan_stats = {"plans": 0, "changed": 0, "skipped_work": 0, "dropped_slots": 0}
         self.action_stats = {"free_action": 0, "made_object": 0, "action_failed": 0, "objects": 0}
+        self.life_table: list[dict] = []     # the last settlement's life-event dice (agents/life.py)
         self.on_public_object: Callable[[dict], None] | None = None   # public_objects ledger
         self._reflect_sem = asyncio.Semaphore(REFLECT_MAX_CONCURRENT)
         # Dialogue patient-retry observability (surfaced at /api/usage as proof the
@@ -579,6 +581,9 @@ class SimulationEngine:
         if week_close:            # a chronicle beat: the week's books closed, with the shop-vs-shop takings
             detail = " vs ".join(f"{{loc:{lid}}} ${rev:.0f}" for lid, rev in week_rev.items())
             self._publish("system", "week_close", detail=detail)
+        # Irreversible things -- a confession, a proposal, a life change -- are rolled
+        # by rule (agents/life.py); a life change that comes up applies right below.
+        self._roll_life_events()
         # Staged life changes take effect now, on the clean day boundary.
         self._apply_pending_transitions()
         # Interludes that have run their course lapse into ordinary days.
@@ -728,6 +733,27 @@ class SimulationEngine:
         "freelance_from_home": "開始在家接案",
     }
 
+    def _roll_life_events(self) -> None:
+        """Today's dice for every resident's eligible irreversible things. A hit on a
+        confession / proposal sends them looking for the other today; a hit on a life
+        change is staged and applied by ``_apply_pending_transitions`` just after."""
+        from ..agents import life as life_mod
+        self.life_table = []
+        for agent in list(self.world.agents.values()):
+            life_mod.note_mood(agent)
+            hit, table = life_mod.roll(agent, self.world, self.decisions.secrets, self.now, self.run_seed)
+            self.life_table += table
+            if hit is None:
+                continue
+            if hit.kind == "confess":
+                self.decisions.arm_confession(agent, self.world.agents[hit.target], self.now)
+            elif hit.kind == "propose":
+                self.decisions.arm_proposal(agent, self.world.agents[hit.target], self.now)
+            else:
+                agent.state.pending_transition = hit.target
+                agent.state.pending_transition_reason = ""
+                print(f"[life] {agent.id}: '{hit.target}' is ripe ({hit.parts}) -- applies now", flush=True)
+
     def _transition_note(self, tid: str, first_person: bool) -> str:
         if texts.zh_native():
             table = self._TRANSITION_SELF_ZH if first_person else self._TRANSITION_RIPPLE_ZH
@@ -736,7 +762,7 @@ class SimulationEngine:
         return table.get(tid, "made a big change")
 
     def _apply_pending_transitions(self) -> None:
-        """Apply every staged life change (decided by yesterday's reflection). Each:
+        """Apply every staged life change (rolled by rule just before). Each:
         re-verify the precondition, run the template's effects (occupation / wage /
         routine / mood), rewrite goals, resolve any secret the change settles, then
         publish a chronicle beat, an importance-9 self memory, and a light ripple to
@@ -768,8 +794,9 @@ class SimulationEngine:
                         agent, s, self.now,
                         texts.T("secret_acted_on", owner=texts.display_name(agent.id)))
             agent.state.last_transition_day = self.now // DAY_MIN
-            agent.memory.add(MemoryItem(
-                minute=self.now, importance=9, kind="reflection",
+            agent.memory.add(MemoryItem(     # a line of their own life story
+                minute=self.now, importance=9, kind="biography",
+                tags=[k for k in tmpl.clears_goal] + [f"loc:{agent.home}"],
                 text=texts.T("transition_self", what=self._transition_note(tid, True))
                      + (f" ({reason})" if reason else "")))
             self._publish("system", "transition", actor=agent,
@@ -1113,7 +1140,7 @@ class SimulationEngine:
         self.scheduler.schedule(b.id, max(self.now, b.state.busy_until))
 
     async def _reflect_task(self, agent: Agent, at_minute: int) -> None:
-        """Background reflection: generate insights/beliefs/new-secret/life-decision,
+        """Background reflection: generate insights/beliefs/new-secret,
         then publish them (stamped at ``at_minute``). Patient retry (task 3): reflection
         runs no_floor, so a whole-chain failure raises ``ProvidersExhausted``; rather
         than accept a canned mock, brew ``REFLECT_RETRY_WAIT_S`` and re-run the chain,
@@ -1124,13 +1151,12 @@ class SimulationEngine:
         insights: list[str] = []
         beliefs: list[dict] = []
         secret_born = False
-        romance_events: list[dict] = []
         rounds = 1 + max(0, REFLECT_RETRY_ROUNDS)
         try:
             for attempt in range(rounds):
                 try:
                     async with self._reflect_sem:
-                        insights, beliefs, secret_born, romance_events = await asyncio.wait_for(
+                        insights, beliefs, secret_born = await asyncio.wait_for(
                             self.decisions.reflect(agent, self.world, at_minute), timeout=REFLECT_TIMEOUT_S)
                     break  # a real, gate-passing reflection
                 except (ProvidersExhausted, asyncio.TimeoutError):
@@ -1145,8 +1171,6 @@ class SimulationEngine:
                     break  # unexpected error -> no reflection this round, don't spin
         finally:
             self._reflecting.discard(agent.id)
-        for ev in romance_events:      # a proposal that just settled into partnership
-            self._publish_romance(ev, minute=at_minute)
         if secret_born:  # content-free beat: the town notes they're holding something back
             self._publish("reflection", "secret_born", actor=agent,
                           location_id=agent.state.location, minute=at_minute)

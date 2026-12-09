@@ -76,6 +76,14 @@ class AgentState:
     awkward_until: dict[str, int] = field(default_factory=dict)  # partner_id -> sim-day the post-rejection chill lifts
     pending_confession: str = ""            # partner_id this agent has resolved to confess to (next solo talk)
     last_confess_day: int = -100            # sim-day of the last confession attempt (cooldown anchor)
+    # Rule-triggered life events (see agents/life.py). ``eligible_since`` is the
+    # sim-day each irreversible thing first became possible (key -> day); a proposal
+    # is carried like a confession until the two are face to face.
+    eligible_since: dict[str, int] = field(default_factory=dict)
+    pending_proposal: str = ""              # partner_id this agent has resolved to propose to
+    last_propose_day: int = -100
+    heart_seek: dict = field(default_factory=dict)   # {"day", "tries", "next"}: today's looking-for-them
+    low_mood_days: int = 0                  # consecutive days that closed in a low mood
     # Social initiative (see decision.maybe_arrange_meetup): a standing appointment to
     # meet a friend at a place/time today. Both parties carry the mirror. Cleared when
     # kept or when the window lapses.

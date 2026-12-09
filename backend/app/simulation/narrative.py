@@ -30,12 +30,14 @@ if TYPE_CHECKING:
     from .engine import Event, SimulationEngine
 
 # ---- tiers -----------------------------------------------------------------------
-# major: a wish born or ended, a chapter turning, a confrontation, a confession.
+# major: a wish born or ended, a chapter turning, a confrontation, and every
+# irreversible thing (a confession and its answer, a proposal, a life change).
 MAJOR = frozenset({
     "wish_born", "wish_seeded", "wish_closed",
     "chapter_closed", "chapter_started",
     "confronted",
-    "romance_dating", "romance_rejected",
+    "romance_dating", "romance_rejected", "romance_partners", "proposal_waits",
+    "transition",
 })
 # notable: a setback, a relationship changing stage, a secret told, a first
 # conversation -- plus the two world-sized beats the spec's list leaves unnamed (a
@@ -43,9 +45,9 @@ MAJOR = frozenset({
 # background.
 NOTABLE = frozenset({
     "wish_frustrated",
-    "milestone", "romance_partners",
+    "milestone",
     "confide", "leak",
-    "transition", "landmark_done",
+    "landmark_done",
     "stormed_off", "promise_made", "promise_missed", "skipped_work", "made_object",
 })
 TALK_FIRST = "talk_start"           # notable only on a pair's first conversation of the run
@@ -75,6 +77,8 @@ _PHRASES: dict[str, tuple[str, str]] = {
     "romance_dating": ("{a} confessed to {b}, and they are together now", "{a}向{b}告白,兩人在一起了"),
     "romance_rejected": ("{a} confessed to {b} and was gently turned down", "{a}向{b}告白,卻被婉拒了"),
     "romance_partners": ("{a} and {b} decided to make it permanent", "{a}和{b}決定長長久久"),
+    "proposal_waits": ("{a} asked {b} to make it permanent; {b} was not ready yet",
+                       "{a}問{b}願不願意長長久久,{b}說還沒準備好"),
     "milestone:up": ("{a} and {b} grew closer", "{a}和{b}的關係更近了一步"),
     "milestone:distant": ("{a} and {b} drifted apart", "{a}和{b}漸漸疏遠了"),
     "confide": ("{a} opened up to {b}", "{a}向{b}吐露了心事"),

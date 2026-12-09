@@ -66,11 +66,28 @@ def orientation_coeff(a: "Agent", b: "Agent") -> float:
         return default
 
 
+ADULT_AGE = 18                # below this a resident is a minor: outside the romance line entirely
+
+
+def is_adult(a: "Agent") -> bool:
+    return a.profile.age >= ADULT_AGE
+
+
 def eligible_pair(a: "Agent", b: "Agent") -> bool:
-    """Both willing to a degree, and not an absurd age gap. inclination 0 opts a
-    character out of the romance line entirely."""
-    return (a.profile.romantic_inclination > 0 and b.profile.romantic_inclination > 0
+    """Both adults, both willing to a degree, and not an absurd age gap. inclination
+    0 opts a character out of the romance line entirely; a minor is never in it --
+    not as the one who feels, not as the one felt for."""
+    return (is_adult(a) and is_adult(b)
+            and a.profile.romantic_inclination > 0 and b.profile.romantic_inclination > 0
             and abs(a.profile.age - b.profile.age) <= AGE_GAP_MAX)
+
+
+def attached_to(a: "Agent") -> str:
+    """The id of the one this resident is dating or partnered with ("" if none)."""
+    for oid, r in a.relationships.items():
+        if r.romance_stage in ("dating", "partners"):
+            return oid
+    return ""
 
 
 def growth(a: "Agent", b: "Agent", sentiment: float, setting: bool, confided: bool) -> float:
