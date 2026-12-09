@@ -177,6 +177,8 @@ _EN_TEMPLATES = {
     "menu_added": "\"{text}\" is on the menu at {loc}",
     "skill_up": "{actor} got better at {text}",
     "collab_joined": "{actor} joined {target} in making \"{text}\"",
+    "talk_settled": "{actor} and {target} talked something out",
+    "talk_broke_down": "{actor} tried to talk something out with {target}, and it broke down",
     "collab_declined": "{actor} did not take up {target}'s invitation to make \"{text}\"",
     "rest": "{actor} is resting at {loc}",
     "idle": "{actor} is idling at {loc}",
@@ -251,6 +253,7 @@ CHRONICLE_VERBS = {
     "romance_dating", "romance_rejected", "romance_partners", "proposal_waits", "breakdown", "repaired",
     "moved_in", "moved_apart", "broke_up", "jealous", "estranged", "reconciled", "reconcile_failed",
     "met_up", "chapter_closed", "chapter_started", "stormed_off", "promise_missed", "skipped_work", "made_object",
+    "talk_settled", "talk_broke_down",
 }
 CHRONICLE_ICONS = {
     "confide": "🤫", "confronted": "⚖️", "landmark_done": "🎨", "belief": "💭",
@@ -259,6 +262,7 @@ CHRONICLE_ICONS = {
     "transition": "🔀", "milestone": "🤝",
     "romance_dating": "💕", "romance_rejected": "💔", "romance_partners": "💍", "proposal_waits": "💍", "moved_in": "🏠", "moved_apart": "📦", "broke_up": "💔",
     "jealous": "🌧️", "estranged": "🧊", "reconciled": "🤝", "reconcile_failed": "🤝",
+    "talk_settled": "🤝", "talk_broke_down": "💢",
     "breakdown": "🛠️", "repaired": "🔧", "met_up": "🫂", "stormed_off": "💢", "promise_missed": "⌛", "skipped_work": "🛋️", "made_object": "🪧",
     "chapter_closed": "📖", "chapter_started": "📗",
     "town_arrived": "🧳", "town_left": "🚪", "town_returned": "🏡", "fell_ill": "🤒", "recovered": "🌱",
@@ -1678,6 +1682,10 @@ class SimulationEngine:
                 if beat["verb"] == "promise_made":   # both get a tick at the appointed time
                     self.scheduler.schedule(beat["actor"], beat["at"])
                     self.scheduler.schedule(beat["target"], beat["at"])
+            # Did it settle anything at stake? One structured judgement, in the
+            # background (this settlement must never wait); the rules apply it.
+            if plan.matters and len(turns) >= 2:
+                self._spawn(self._judge_task(plan, init + len(turns) + 1))
         # Narrative duration: the exchange occupies ``init .. init+duration`` in sim
         # time regardless of how long generation took. Unlock and reschedule both;
         # if that window is already in the past, they decide again immediately.
@@ -1691,6 +1699,52 @@ class SimulationEngine:
                                                  + dayplan_mod.defer_actions(x, init + duration, self.now))
         self.scheduler.schedule(a.id, max(self.now, a.state.busy_until))
         self.scheduler.schedule(b.id, max(self.now, b.state.busy_until))
+
+    async def _judge_task(self, plan, minute: int) -> None:
+        try:
+            outcome = await asyncio.wait_for(self.decisions.judge_talk(plan, self.world), timeout=90)
+        except builders.RosterNotLoadedError:
+            raise
+        except Exception as err:
+            print(f"[talk] outcome skipped for {plan.a.id}/{plan.b.id} ({err!r})", flush=True)
+            return
+        if outcome is not None:
+            self._apply_talk_outcome(plan, outcome, minute)
+
+    def _apply_talk_outcome(self, plan, outcome: dict, minute: int) -> None:
+        """A talk that settled or broke down on something at stake: both sides know it
+        (a fact and a memory each), the town sees a beat, and a wish whose whole point
+        was to talk it out is done (settled) or set back (broke down)."""
+        owner = self.world.agents.get(outcome["owner"])
+        other = plan.b if owner is plan.a else plan.a
+        if owner is None:
+            return
+        verb = "talk_settled" if outcome["result"] == "settled" else "talk_broke_down"
+        title = outcome["title"]
+        # The matter's wording is the owner's own (a wish, a chapter): only they
+        # carry it; the other side knows that something on the owner's mind was
+        # settled or broke down between them.
+        for x, y, side in ((owner, other, ""), (other, owner, "_other")):
+            self.record_fact(facts_mod.make(
+                "talk", x.id, texts.T("fact_" + verb + side, title=title, other=y.id), minute, y.id,
+                f"{verb}:{plan.init_minute}", meta={"matter": outcome["kind"], "ref": outcome["ref"] if not side else ""}))
+            x.memory.add(MemoryItem(minute=minute, importance=6, kind="conversation",
+                                    tags=[f"goal:{outcome['ref']}"] if not side else [],
+                                    text=texts.T(verb + side + "_note", title=title, other=y.id)))
+        # Content-free public beat, like a wish's: that something was settled is
+        # visible, what it was is the two people's own (the ledger keeps it).
+        self._publish("action", verb, actor=owner, target=other, location_id=plan.location, minute=minute)
+        if outcome["kind"] != "wish":
+            return
+        wish = next((w for w in owner.wishes if w.id == outcome["ref"] and w.status == "active"), None)
+        if wish is None:
+            return
+        if verb == "talk_settled" and outcome.get("talk_out"):
+            self._close_wish(owner, wish, "completed", texts.T("wish_talked_out", other=other.id))
+            self.decisions.talk_stats["wish_completed"] += 1
+        elif verb == "talk_broke_down":
+            wishes_mod.note_blocked(owner, wish, minute)
+            self.decisions.talk_stats["wish_setback"] += 1
 
     async def _reflect_task(self, agent: Agent, at_minute: int) -> None:
         """Background reflection: generate insights/beliefs/new-secret,
@@ -1933,6 +1987,10 @@ class SimulationEngine:
         chapter = agent.chapter
         material = chapters_mod.closure_material(agent, self.world, chapter, at, ended_minute,
                                                  aftermath_window, forbid_terms)
+        # What closed it, and what is on the record: a closure must never contradict the
+        # thing that just happened (Era 3, Day 70: Xue quit her job, and the line said she
+        # had stopped pushing herself to decide).
+        material.update(chapters_mod.closure_facts(agent, self.world, chapter, at, reason))
         out: dict | None = None
         bare_roster = False
         try:

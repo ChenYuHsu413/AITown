@@ -373,6 +373,43 @@ def settle_invite(world: "World", a: "Agent", b: "Agent", sentiments: dict, seed
     return beats
 
 
+# ---- the "already made" gate (a project that only repeats one) ---------------------
+
+GONE_WRONG = ("failed", "derelict", "cancelled")
+
+
+def _norm(name: str) -> str:
+    return "".join(ch for ch in str(name).lower() if ch.isalnum())
+
+
+def duplicate_of(world: "World", agent_id: str, name: str, exclude: str = "") -> tuple[dict | None, float]:
+    """The resident's own work (finished or under way) a proposed name most
+    resembles, and how strongly (0..1; the same name is 1). Failed, derelict and
+    cancelled works do not count: trying again is not a repeat."""
+    from . import facts as facts_mod
+    best, score = None, 0.0
+    for w in world.works:
+        if w["id"] == exclude or agent_id not in w["authors"] or w["status"] in GONE_WRONG:
+            continue
+        s = 1.0 if _norm(w["name"]) == _norm(name) else facts_mod.similarity(w["name"], name)
+        if s > score:
+            best, score = w, s
+    return best, score
+
+
+def cancel(world: "World", work: dict, original: dict, now: int) -> None:
+    """A work that only repeats one its maker already made is set down -- kept on
+    the record as cancelled, with a memory saying why (never silently deleted)."""
+    work["status"] = "cancelled"
+    work["uses"].append({"day": now // DAY + 1, "what": "cancelled", "repeats": original["id"]})
+    for aid in work["authors"]:
+        a = world.agents.get(aid)
+        if a is not None:
+            a.memory.add(MemoryItem(minute=now, importance=5, kind="reflection", tags=["work"],
+                                    text=texts.T("work_cancelled_repeat", name=work["name"],
+                                                 day=original.get("completed_day") or original.get("started_day"))))
+
+
 # ---- for prompts and pages -------------------------------------------------------
 
 def progress_line(work: dict) -> str:

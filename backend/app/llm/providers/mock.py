@@ -135,6 +135,16 @@ class MockProvider(LLMProvider):
                           "requirements": [{"kind": "talk_count", "target": who, "threshold": 3}]}
             else:
                 parsed = {"no_wish": True, "reason": "nothing outside the routine to reach for"}
+        elif "task: talk_outcome" in prompt:
+            # Deterministic stand-in: the first matter listed, its result off the hash
+            # of the transcript (the rehearsal counts these; a real judge reads them).
+            raw = " ".join(m.get("content", "") for m in messages)
+            ids = re.findall(r"\[(w\d+)\]", raw) if os.environ.get("AI_TOWN_MOCK_TALKS") == "1" else []
+            # (mock lines repeat, so the n-th judgement of the run is part of the hash)
+            self._talks_judged = getattr(self, "_talks_judged", 0) + 1
+            h = int(hashlib.sha256(f"{raw}|{self._talks_judged}".encode()).hexdigest()[:8], 16) % 10
+            parsed = ({"matter": ids[0], "result": "settled" if h < 4 else "broke_down" if h < 5 else "unfinished"}
+                      if ids else {"matter": "none", "result": "unfinished"})
         elif "task: fact_redo" in prompt:
             # The gate only asks about a proposal that already resembles a done thing.
             parsed = {"redo": True}

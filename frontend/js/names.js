@@ -105,7 +105,7 @@ export const SKILL_ZH = {cooking: '料理', coding: '寫程式', crafting: '手�
 export const WORK_CAT_ZH = {food: '料理', drink: '飲品', program: '程式', tool: '工具', craft: '手作', art: '畫作',
   decoration: '裝飾', building: '建物', installation: '裝置', writing: '文字', other: '作品'};
 export const WORK_STATUS_ZH = {in_progress: '製作中', finishing: '收尾中', completed: '已完成', sold: '已賣出',
-  gifted: '已送出', failed: '沒做成', abandoned: '擱下了'};
+  gifted: '已送出', failed: '沒做成', abandoned: '擱下了', cancelled: '已取消'};
 export const SIZE_ZH = {small: '小件', medium: '中件', large: '大件'};
 export const CAUSE_ZH = {age: '年老', illness: '重病'};
 export const LEAVE_ZH = {jobless: '找不到工作', breakup: '分手之後', low_mood: '長久低落', no_friends: '沒有親近的人'};
@@ -171,6 +171,8 @@ export function evText(ev) {
     case 'work': return `${a} 在 ${l} 工作`;
     case 'make': return `${a} 在 ${l} 動手做東西`;
     // ---- romance and bonds (rolled by rule; the scene is in the conversation) ----
+    case 'talk_settled': return `${a} 和 ${tg} 把一件放在心上的事談定了`;
+    case 'talk_broke_down': return `${a} 想和 ${tg} 把一件放在心上的事談開,結果談崩了`;
     case 'proposal_waits': return `${a} 向 ${tg} 提了長久的事,對方還沒準備好`;
     case 'moved_in': return `${a} 搬去和 ${tg} 一起住在 ${l}`;
     case 'moved_apart': return `${a} 搬回了 ${l}`;
@@ -262,6 +264,7 @@ export function beatShort(ref) {
     talk_start: '第一次聊天', transition: '人生轉變', landmark_done: '完成作品',
     proposal_waits: '還沒準備好', moved_in: '搬到一起', moved_apart: '搬回去了', broke_up: '分手', jealous: '吃味',
     estranged: '鬧翻了', reconciled: '和好了', reconcile_failed: '沒談成',
+    talk_settled: '談定了', talk_broke_down: '談崩了',
     work_started: '開始製作', work_done: '完成作品', work_failed: '沒做成', work_sold: '賣出作品', work_gifted: '送出作品',
     menu_added: '新菜色', skill_up: '本事長進', collab_joined: '一起做', collab_declined: '沒有加入',
     town_arrived: '搬來鎮上', town_left: '搬離小鎮', town_returned: '回到鎮上', fell_ill: '生病', recovered: '康復',

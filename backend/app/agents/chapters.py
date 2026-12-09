@@ -26,6 +26,7 @@ Phase 2 (wish generation) hooks in at ``end_interlude`` -- see the TODO there.
 from __future__ import annotations
 
 import hashlib
+import re
 import uuid
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING
@@ -308,6 +309,25 @@ def _top_related(agent: "Agent", chapter: Chapter, lo: int, hi: int) -> list[Mem
 def _mem_dicts(agent: "Agent", items: list[MemoryItem]) -> list[dict]:
     return [{"id": memory_id(agent.id, m), "text": m.text, "minute": m.minute,
              "importance": m.importance} for m in items]
+
+
+def closure_facts(agent: "Agent", world: "World", chapter: Chapter, now: int, reason: str = "") -> dict:
+    """The settled record a closure is written against: ``cause`` = what happened to
+    this resident just now (the facts of the last hours -- a job quit, a confession's
+    answer, a work finished, a death), plus the rule's own reason when it is
+    readable; ``facts`` = the rest of their record since the chapter began. Text keeps
+    its placeholders; the caller resolves them."""
+    from . import facts as facts_mod
+    from . import texts as texts_mod
+    start_min = (chapter.started_on - 1) * DAY_MIN
+    mine = [f for f in facts_mod.of(world, agent.id)
+            if start_min <= f["minute"] <= now and f.get("source") != f"chapter:{chapter.id}"]
+    recent = [f for f in mine if f["minute"] >= now - 3 * 60]
+    cause = [texts_mod.T("fact_line", day=f["day"], text=f["text"]) for f in recent]
+    if reason and texts_mod.zh_native() == bool(re.search(r"[\u4e00-\u9fff]", reason)):
+        cause.append(reason)
+    rest = [texts_mod.T("fact_line", day=f["day"], text=f["text"]) for f in mine if f not in recent][-6:]
+    return {"cause": cause, "facts": rest}
 
 
 def closure_material(agent: "Agent", world: "World", chapter: Chapter, now: int,

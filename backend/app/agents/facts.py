@@ -19,6 +19,7 @@ the same sentence reads after a name on a page and after "I" in a prompt.
 
 from __future__ import annotations
 
+import re
 import uuid
 from typing import TYPE_CHECKING
 
@@ -99,15 +100,71 @@ def of(world: "World", agent_id: str, kinds: tuple = ()) -> list[dict]:
     return [f for f in world.facts if f["subject"] == agent_id and (not kinds or f["kind"] in kinds)]
 
 
+_CHANGE_VERBS = ("romance_", "broke_up", "estranged", "reconciled", "moved_in", "moved_apart", "proposal_waits")
+
+
+def tier(f: dict) -> int:
+    """How much a fact shapes the person now: a bond changing shape, a life turning
+    (0) before a talk settled or a change of circumstance (1) before a friendship
+    growing (2) before the everyday record -- wishes, chapters, works (3)."""
+    src = str(f.get("source", ""))
+    if f["kind"] in ("cohabit", "death", "new_life") or (
+            f["kind"] == "relationship" and any(src.startswith("event:" + v) for v in _CHANGE_VERBS)):
+        return 0
+    if f["kind"] in ("transition", "talk", "illness", "moved_out", "moved_in", "shop_closed"):
+        return 1
+    if f["kind"] == "relationship":
+        return 2
+    return 3
+
+
+def _topic(f: dict) -> str:
+    """What a fact is about, for "one slot per topic": its quoted words if it has any."""
+    m = re.search(r"「([^」]+)」|\"([^\"]+)\"", f["text"])
+    return (m.group(1) or m.group(2)) if m else f["text"]
+
+
+def same_topic(a: str, b: str, names: tuple = ()) -> bool:
+    """Two things done are one topic when, with people's names taken out, they share
+    a three-character run of Chinese (感測器, 紅外線, 去市集) -- or, in English, most
+    of their words."""
+    for n in names:
+        if n:
+            a, b = a.replace(n, " "), b.replace(n, " ")
+    grams = lambda s: {s[i:i + 3] for i in range(len(s) - 2)
+                       if all("\u4e00" <= ch <= "\u9fff" for ch in s[i:i + 3])}
+    if grams(a) & grams(b):
+        return True
+    return similarity(a, b) >= pacing.FACT_TOPIC_SIMILARITY
+
+
 def for_prompt(world: "World", agent_id: str, about: tuple = (), cap: int | None = None) -> list[str]:
-    """This resident's settled facts for a prompt, in the first person: the most
-    recent first, anything about ``about`` (the person they are talking to) kept
-    ahead of the cut, capped. Names stay ``{agent:id}`` placeholders for the caller
-    to resolve, as with memories."""
+    """This resident's settled facts for a prompt, in the first person, capped.
+    Changes to a bond come before everyday interactions; anything about ``about``
+    (the person they are talking to) is kept ahead of the cut; one slot per topic --
+    a person's bond is told once (its latest shape), and facts whose words largely
+    overlap one already picked are left out, so a run of backfilled "we went through
+    the sensor data together" cannot pin a couple's talk to the sensor. Names stay
+    ``{agent:id}`` placeholders for the caller to resolve, as with memories."""
     cap = pacing.FACTS_PROMPT_CAP if cap is None else cap
     mine = of(world, agent_id)
-    ranked = sorted(mine, key=lambda f: (f.get("other") in about and bool(about), f["minute"]), reverse=True)
-    picked = sorted(ranked[:cap], key=lambda f: f["minute"])
+    ranked = sorted(mine, key=lambda f: (bool(about) and f.get("other") in about, -tier(f), f["minute"]),
+                    reverse=True)
+    picked: list[dict] = []
+    people: set = set()
+    names = tuple(texts.display_name(i) for i in list(world.agents) + list(getattr(world, "gone", {}) or {}))
+    for f in ranked:
+        if len(picked) >= cap:
+            break
+        if f["kind"] in ("relationship", "cohabit") and f.get("other"):
+            if f["other"] in people:
+                continue
+            people.add(f["other"])
+        elif any(same_topic(_topic(f), _topic(p), names)
+                 for p in picked if p["kind"] not in ("relationship", "cohabit")):
+            continue
+        picked.append(f)
+    picked.sort(key=lambda f: (min(tier(f), 1), f["minute"]))
     return [texts.T("fact_line", day=f["day"], text=f["text"]) for f in picked]
 
 

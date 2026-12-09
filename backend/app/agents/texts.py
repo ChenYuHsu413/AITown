@@ -387,6 +387,66 @@ _CATALOGUE: dict[str, tuple[str, str]] = {
                             "{{agent:{other}}}還沒準備好要長長久久"),
     "noticing": ("Lately I keep noticing {{agent:{other}}}'s presence more than I'd expect.",
                  "最近我總是不自覺地留意起{{agent:{other}}}。"),
+    # ---- where two people stand (bonds.standing_lines): second person, one side ----
+    "stand_with": ("With {{agent:{other}}}: ", "和{{agent:{other}}}:"),
+    "stand_opener_me": ("you were the one who said it first", "當初是你先開的口"),
+    "stand_opener_them": ("{{agent:{other}}} was the one who said it first", "當初是{{agent:{other}}}先開的口"),
+    "stand_dating": ("You two are a couple -- together since Day {day}, {days} days now; {opener}. This is not a "
+                     "friendship: you miss each other, want time alone together, care how the other's day went, "
+                     "and can be tender or a little playful. Work and errands are not all there is to talk about.",
+                     "你們是一對戀人——從第 {day} 天開始交往,到今天 {days} 天;{opener}。這不是朋友之間的距離:"
+                     "你們會想念對方、想單獨相處、在意對方今天過得好不好,說話可以親暱、可以撒嬌。"
+                     "你們之間的話題不只有工作和正事。"),
+    "stand_partners": ("Since Day {day} you are partners for good.", "從第 {day} 天起,你們決定長長久久,是彼此的伴侶。"),
+    "stand_cohabit": ("You live together.", "你們住在一起。"),
+    "stand_broke_up_me": ("You two broke up on Day {day}; you were the one who ended it. Being around each other "
+                          "is still hard -- fewer words, more care.",
+                          "你們在第 {day} 天分手了,是你提的。見到對方還是很難自在,話會變少、會小心。"),
+    "stand_broke_up_them": ("You two broke up on Day {day}; they ended it. It still hurts, and being around "
+                            "them is hard.",
+                            "你們在第 {day} 天分手了,是對方提的。你還在難受,和對方相處很難自在。"),
+    "stand_rejected_me": ("On Day {day} you told them how you feel, and they turned you down. It still stings; "
+                          "things are awkward between you, and you steer around it.",
+                          "第 {day} 天你向對方告白,被婉拒了。這件事還讓你難受,兩人之間有點不自在,話題會繞開它。"),
+    "stand_rejected_them": ("On Day {day} you turned down their confession. You know it still hurts them; things "
+                            "are awkward between you, and you don't pretend otherwise.",
+                            "第 {day} 天你婉拒了對方的告白。你知道對方還難受,兩人之間有點不自在,你不會裝作什麼都沒發生。"),
+    "stand_jealous": ("They are with {{agent:{partner}}} now (since Day {day}). Your feelings for them are still "
+                      "there; it hurts, and you keep it to yourself.",
+                      "對方現在和{{agent:{partner}}}在一起(從第 {day} 天起)。你對對方的心意還在,這讓你難受,但你把它放在心裡。"),
+    "stand_estranged": ("You two fell out on Day {day} and have not made it up. It is still tense between you; "
+                        "don't act as if nothing happened.",
+                        "你們在第 {day} 天鬧翻了,至今還沒和好。你們之間還很僵,別裝作什麼事都沒發生。"),
+    "work_cancelled_repeat": ("I set down \"{name}\": I already made it on Day {day}. Next time I make something, it should build on that one.",
+                              "我把「{name}」停下來了:第 {day} 天我已經做過一樣的東西。下次要做,就做建立在它之上的下一步。"),
+    "project_repeat_refused": ("Your project was refused: \"{name}\" repeats something you {done} (\"{orig}\", Day {day}). "
+                               "Propose the next step that builds on it -- something new it makes possible -- or no project.",
+                               "你的製作計畫被退回了:「{name}」和你{done}的「{orig}」(第 {day} 天)是同一件事。"
+                               "請提出建立在它之上的下一步——它讓你能做的新東西——或今天不做。"),
+    "project_done": ("already made", "已經做好"),
+    "project_making": ("are already making", "正在做"),
+    "fact_work_redo": ("made \"{name}\"", "做了「{name}」"),
+    "fact_talk_settled": ("talked \"{title}\" out with {{agent:{other}}}; it is settled",
+                          "和{{agent:{other}}}把「{title}」談定了"),
+    "fact_talk_broke_down": ("tried to talk \"{title}\" out with {{agent:{other}}}; it broke down",
+                             "和{{agent:{other}}}談「{title}」,談崩了"),
+    "talk_settled_note": ("I talked it out with {{agent:{other}}}: \"{title}\" is settled now.",
+                          "我和{{agent:{other}}}把「{title}」談定了,這件事有了結果。"),
+    "talk_broke_down_note": ("I tried to talk \"{title}\" out with {{agent:{other}}}, and it broke down.",
+                             "我想和{{agent:{other}}}把「{title}」談開,結果談崩了。"),
+    # the other side: a wish or a chapter is its owner's own wording, never theirs
+    "fact_talk_settled_other": ("talked out something that was on {{agent:{other}}}'s mind; it is settled",
+                                "和{{agent:{other}}}把對方放在心上的一件事談定了"),
+    "fact_talk_broke_down_other": ("{{agent:{other}}} tried to talk something out with me; it broke down",
+                                   "{{agent:{other}}}想和我談開一件事,談崩了"),
+    "talk_settled_other_note": ("{{agent:{other}}} and I talked out something that was on their mind; it is settled.",
+                                "我和{{agent:{other}}}把對方放在心上的一件事談定了。"),
+    "talk_broke_down_other_note": ("{{agent:{other}}} tried to talk something out with me, and it broke down.",
+                                   "{{agent:{other}}}想和我把一件事談開,結果談崩了。"),
+    "wish_talked_out": ("talked it out with {{agent:{other}}}", "和{{agent:{other}}}把話談開了"),
+    "promise_with": (" We mean to go and see {{agent:{who}}} together.", "我們說好要一起去找{{agent:{who}}}。"),
+    "crush_answered": ("{{agent:{other}}} and I are together now; the feeling is no longer a secret.",
+                       "我和{{agent:{other}}}在一起了,這份心意不再是秘密。"),
     "crush_secret": ("I think I'm developing feelings for {name}.", "我覺得我好像喜歡上{name}了。"),
     # relationships
     "grew_closer": ("I grew closer to {{agent:{other}}}.", "我和{{agent:{other}}}變得更親近了。"),

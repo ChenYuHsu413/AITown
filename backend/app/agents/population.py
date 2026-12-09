@@ -191,8 +191,9 @@ def leave_reasons(agent: Agent, world: "World", now: int) -> list[str]:
         out.append("breakup")
     if st.low_mood_days >= pacing.MOVE_OUT_LOW_MOOD_DAYS:
         out.append("low_mood")
-    if not any(r.friendship >= pacing.MOVE_OUT_FRIENDSHIP for o, r in agent.relationships.items()
-               if o in world.agents):
+    settling_in = bool(st.arrived_day) and day - st.arrived_day < pacing.NEWCOMER_GRACE_DAYS
+    if not settling_in and not any(r.friendship >= pacing.MOVE_OUT_FRIENDSHIP for o, r in agent.relationships.items()
+                                   if o in world.agents):
         out.append("no_friends")
     return out
 

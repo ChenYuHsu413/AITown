@@ -307,7 +307,7 @@ def dialogue_turn_prompt(ctx: dict, history: list[dict], turn_no: int, max_turns
     me, other = ctx["name"], ctx["partner"]
     accused = ctx.get("role") == "accused"
     fields = ('{"text": "...", "end": true|false, "sentiment": 0..1, "trust_signal": 0..1, '
-              '"conflict_signal": 0..1, "tells": "", "plan": null, "storm_off": false'
+              '"conflict_signal": 0..1, "tells": "", "plan": null, "accepts": false, "storm_off": false'
               + (', "admitted": true|false' if accused else "") + "}")
     system = (
         f"You voice ONE character, {me}, in a face-to-face conversation with {other} in a life "
@@ -327,7 +327,11 @@ def dialogue_turn_prompt(ctx: dict, history: list[dict], turn_no: int, max_turns
         f"(something that happened, a plan, a worry {me} chose to share), restate it as one short "
         f"third-person sentence; otherwise \"\".\n"
         f"- plan: only when {me} proposes, or agrees to, a concrete meeting with {other}: "
-        f'{{"place": "<place name>", "day": "today"|"tomorrow", "hour": 8-21}}; otherwise null.\n'
+        f'{{"place": "<place name>", "day": "today"|"tomorrow", "hour": 8-21, "with": null}}; '
+        f'"with" is the name of a third person the two of you mean to go and see together, else null; '
+        f"otherwise plan is null.\n"
+        f"- accepts: true only when this line clearly says yes to a concrete meeting or outing {other} "
+        f"just proposed; otherwise false.\n"
         f"- storm_off: true only if {me} is upset enough to walk away mid-conversation; it ends the talk."
         + (f"\n- admitted: whether {me} owns up to it. By the end {me} must clearly admit or deny."
            if accused else "")
@@ -354,12 +358,22 @@ def dialogue_turn_prompt(ctx: dict, history: list[dict], turn_no: int, max_turns
     if ctx.get("objects"):
         lines.append("Also here: " + "; ".join(ctx["objects"]) + ".")
     lines.append(f"You are {ctx['card']} Your mood: {ctx['mood']}.")
+    if ctx.get("catchphrase"):
+        lines.append(f"Your catchphrase is 「{ctx['catchphrase']}」: you may use it in this line if it comes "
+                     f"naturally -- once at most in the whole conversation." if ctx.get("catchphrase_ok") else
+                     f"Your catchphrase 「{ctx['catchphrase']}」 is not for this line: don't use it.")
     bond = f"To you, {other} is {_BOND_PHRASE.get(ctx.get('bond', ''), 'someone you know')}"
     if ctx.get("romance"):
         bond += f" ({ctx['romance']})"
     if ctx.get("estranged"):
         bond += " -- there is bad blood between you two right now"
     lines.append(bond + ".")
+    if ctx.get("standing"):
+        lines.append(f"Where you and {other} stand (settled -- let it shape how you talk, never "
+                     f"contradict it):\n" + "\n".join(f"- {x}" for x in ctx["standing"]))
+    if ctx.get("settled"):
+        lines.append(f"Already talked out with {other} (these have a result -- don't go over them again "
+                     f"as if they were still open):\n" + "\n".join(f"- {x}" for x in ctx["settled"]))
     if ctx.get("impression"):
         lines.append(f"Your lasting impression of {other}: \"{ctx['impression']}\"")
     if ctx.get("memories"):
@@ -488,6 +502,13 @@ def day_plan_prompt(agent: "Agent", mat: dict) -> list[dict]:
         lines.append(mat["chapter"])
     if mat.get("promise"):
         lines.append(mat["promise"])
+    if mat.get("standing"):
+        lines.append("Where you stand with people (settled):\n" + "\n".join(f"- {x}" for x in mat["standing"]))
+    if mat.get("partner"):
+        lines.append(f"You and {mat['partner']} are together. If you like, today can hold something with them "
+                     f"or for them -- going somewhere together, a small gift or note, making something for "
+                     f"them (\"for\" in project), finding time to see them. Only your own side of it: "
+                     f"whether they come, and how they take it, is theirs.")
     if mat.get("people"):
         p = "People closest to you: " + ", ".join(mat["people"]) + "."
         if mat.get("tense"):
@@ -574,7 +595,8 @@ def decision_prompt(agent: "Agent", observation: str, memories: list[str], actio
     ]
 
 
-def reflection_prompt(agent: "Agent", day_events: list[str], open_secrets: list | None = None) -> list[dict]:
+def reflection_prompt(agent: "Agent", day_events: list[str], open_secrets: list | None = None,
+                      standing: list[str] | None = None) -> list[dict]:
     # The character's own still-open worries, offered back so reflection can retire
     # the ones today's experience has settled. Ids are opaque handles the sim maps
     # back to secrets; the model only judges which are done.
@@ -628,7 +650,10 @@ def reflection_prompt(agent: "Agent", day_events: list[str], open_secrets: list 
                 # Present the reflecting agent by their English name too, so beliefs
                 # come back with roster names the sim can resolve.
                 f"{character_card(agent, name=card_name(agent))}\n"
-                "Events today:\n" + "\n".join(f"- {e}" for e in day_events[-15:])
+                + ("Where you stand with people (settled -- an impression of someone must fit it: a person "
+                   "you are with is not just a colleague or a useful partner to you):\n"
+                   + "\n".join(f"- {x}" for x in standing) + "\n" if standing else "")
+                + "Events today:\n" + "\n".join(f"- {e}" for e in day_events[-15:])
                 + secrets_block
             ),
         },
@@ -660,6 +685,14 @@ def chapter_closure_prompt(agent: "Agent", material: dict, outcome: str,
         aft = "\n".join(f"  [{m['id']}] {m['text']}" for m in material["aftermath"])
         aftermath = (f"\nAfterwards -- the ripples AFTER this chapter was already over (Day {w[0]} to Day {w[1]}; "
                      f"NOT part of the chapter, and they show what they did or did not go back to):\n{aft}")
+    settled = ""
+    if material.get("cause"):
+        settled += ("\nWhat just happened -- this is why the chapter closes now (settled fact; the line must "
+                    "agree with it, never say it is still undecided or that it went the other way):\n"
+                    + "\n".join(f"  - {x}" for x in material["cause"]))
+    if material.get("facts"):
+        settled += ("\nAlready settled in their life during this chapter (facts):\n"
+                    + "\n".join(f"  - {x}" for x in material["facts"]))
     forbid = ""
     if material.get("forbid_terms"):
         forbid = (" Never use these words or the meaning they carry, because it did not happen: "
@@ -700,7 +733,7 @@ def chapter_closure_prompt(agent: "Agent", material: dict, outcome: str,
                 + ("\nThings they set out to do during this chapter:\n"
                    + "\n".join(f"  - {p}" for p in material["actions"])
                    if material.get("actions") else "")
-                + aftermath
+                + aftermath + settled
             ),
         },
     ]
@@ -826,7 +859,11 @@ def wish_generation_prompt(agent: "Agent", material: dict, rejection: str = "") 
         f"Personality: {traits}.{residue}\n\n"
         f"The chapters of their life so far (their own words, at each closing):\n{bio}\n\n"
         f"What is on their mind lately:\n{mems}\n\n"
-        f"Closest to them:\n{close}\nFriction with: {friction}\n\n"
+        f"Closest to them:\n{close}\nFriction with: {friction}\n"
+        + ("Where they stand with people (settled; a wish may grow from it -- a date, a gift, making "
+           "something for their partner, doing something together -- told from their own side only):\n"
+           + "".join(f"  - {x}\n" for x in material["standing"]) if material.get("standing") else "")
+        + "\n"
         f"Their week, as it already stands:\n{routine}\n"
         f"Places their routine never takes them: {unvisited}\n"
         f"People they never regularly cross paths with: {strangers}\n\n"
@@ -1010,6 +1047,28 @@ def work_content_prompt(agent: "Agent", ctx: dict) -> list[dict]:
         lines.append(hint)
     lines.append(f"Write what \"{ctx['name']}\" is.")
     return [{"role": "system", "content": system}, {"role": "user", "content": "\n".join(lines)}]
+
+
+def talk_outcome_prompt(matters: list[dict], turns: list[dict]) -> list[dict]:
+    """After a conversation that bears on something at stake (decision.judge_talk):
+    which matter, if any, it came to a result on. Structured output only -- no free
+    text comes back; the fact sentence is put together by rule from the matter's own
+    words."""
+    listed = "\n".join(f"  [{m['id']}] {m['owner_name']}'s " + ("wish" if m["kind"] == "wish" else "pursuit")
+                       + f": {m['title']}" for m in matters)
+    said = "\n".join(f"  {t.get('speaker', '?')}: {t.get('text', '')}" for t in turns)
+    return [
+        {"role": "system", "content": (
+            "You read a finished conversation between two residents of a life sim and judge, from what "
+            "BOTH of them actually said, whether it came to a result on one of the matters listed. "
+            'Respond ONLY with JSON: {"matter": "<id>" | "none", "result": "settled" | "unfinished" | '
+            '"broke_down"}. "settled": they talked it through and reached an understanding or a clear '
+            'answer on it -- nothing left hanging. "broke_down": they took it up and it went badly -- a '
+            'refusal, a quarrel, a walk-out, or a misunderstanding made worse. "unfinished": it came up but '
+            'was left open. "none" when the conversation never really took up any listed matter. Judge only '
+            "what was said; do not guess what either of them will do later. Task: talk_outcome.")},
+        {"role": "user", "content": f"Matters at stake:\n{listed}\n\nThe conversation:\n{said}"},
+    ]
 
 
 def fact_redo_prompt(done_day: int, done_text: str, title: str, statement: str) -> list[dict]:

@@ -95,6 +95,16 @@ class Leaving(unittest.TestCase):
         self.assertEqual(pop.leave_chance(reasons), min(pacing.MOVE_OUT_MAX_P, 4 * pacing.MOVE_OUT_P))
         self.assertEqual(pop.leave_chance([]), 0.0)
 
+    def test_a_newcomer_has_30_days_before_friendlessness_counts(self):
+        for o in self.world.agents:
+            self.xue.rel(o).friendship = 30
+        day = NOW // DAY_MIN + 1
+        self.xue.state.arrived_day = day - 10
+        self.xue.state.low_mood_days = pacing.MOVE_OUT_LOW_MOOD_DAYS
+        self.assertEqual(pop.leave_reasons(self.xue, self.world, NOW), ["low_mood"])   # the rest still apply
+        self.xue.state.arrived_day = day - pacing.NEWCOMER_GRACE_DAYS
+        self.assertIn("no_friends", pop.leave_reasons(self.xue, self.world, NOW))
+
     def test_out_of_work_since_follows_the_occupation_whoever_changed_it(self):
         from backend.app.agents import transitions as transitions_mod
         transitions_mod._eff_quit(self.xue, self.world)                 # a job quit by the life rules

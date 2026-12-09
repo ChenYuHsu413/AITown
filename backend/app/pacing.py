@@ -92,6 +92,7 @@ LOW_MOOD_VALENCE = _num("LOW_MOOD_VALENCE", -0.15, float)      # a day that clos
 HEART_SEEK_TRIES = _num("HEART_SEEK_TRIES", 2, int)            # times a day one goes looking to confess / propose
 HEART_SEEK_GAP_MIN = _num("HEART_SEEK_GAP_MIN", 90, int)       # minutes between two such tries
 PROPOSE_COOLDOWN_DAYS = _num("PROPOSE_COOLDOWN_DAYS", 14, int)
+CONFESS_SAME_TARGET_DAYS = _num("CONFESS_SAME_TARGET_DAYS", 30, int)   # turned down by them: this long before asking them again
 
 
 # ---- relationships break and change (agents/bonds.py) ----
@@ -131,6 +132,7 @@ RECONCILE_CONFLICT_SIGNAL = _num("RECONCILE_CONFLICT_SIGNAL", 0.4)   # and neith
 # ---- the fact ledger (agents/facts.py) ----
 FACTS_PROMPT_CAP = _num("FACTS_PROMPT_CAP", 8, int)             # settled facts carried into one prompt
 FACT_SUSPECT_SIMILARITY = _num("FACT_SUSPECT_SIMILARITY", 0.35)  # a proposed wish this close to a done thing is judged
+FACT_TOPIC_SIMILARITY = _num("FACT_TOPIC_SIMILARITY", 0.5)       # (non-CJK) facts this alike share one slot in a prompt
 FACT_REDO_SIMILARITY = _num("FACT_REDO_SIMILARITY", 0.75)        # ... and this close is a redo even with no judge
 OBJECT_TEND_OVERLAP = _num("OBJECT_TEND_OVERLAP", 0.6)           # share of a thing's name an action must contain to be done TO it
 
@@ -168,6 +170,7 @@ MOVE_OUT_JOBLESS_DAYS = _num("MOVE_OUT_JOBLESS_DAYS", 21, int)  # out of work th
 MOVE_OUT_BREAKUP_DAYS = _num("MOVE_OUT_BREAKUP_DAYS", 21, int)  # a breakup within this many days
 MOVE_OUT_LOW_MOOD_DAYS = _num("MOVE_OUT_LOW_MOOD_DAYS", 14, int)
 MOVE_OUT_FRIENDSHIP = _num("MOVE_OUT_FRIENDSHIP", 45.0)         # nobody in town they feel this close to
+NEWCOMER_GRACE_DAYS = _num("NEWCOMER_GRACE_DAYS", 30, int)      # a newcomer has this long to make a friend
 MOVE_BACK_WEEKLY_P = _num("MOVE_BACK_WEEKLY_P", 0.03)           # someone who left comes back, per week
 TOWN_SIZE = _num("TOWN_SIZE", 10, int)                          # fewer adults than this: someone may move in
 MOVE_IN_WEEKLY_P = _num("MOVE_IN_WEEKLY_P", 0.5)                # per week, while there is room or an empty shop

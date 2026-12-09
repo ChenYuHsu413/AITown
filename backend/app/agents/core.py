@@ -20,6 +20,7 @@ class Profile:
     personality: dict[str, float]           # big-five-ish, 0..1
     gender: str = ""                         # "male" | "female" -- steers dialogue pronouns only
     speech_style: str = ""                   # one-line "how they talk", injected into dialogue prompts
+    catchphrase: str = ""                    # a verbal tic; WHEN it may be used is a rule (decision._catchphrase_ok)
     romantic_inclination: float = 0.0        # 0..1 openness to romance (0 = opts out of the line)
     # Directional propensity for a romance by the other person's gender (0..1). A's
     # coefficient toward B = orientation_bias["same" if same gender else "other"].
@@ -51,6 +52,7 @@ class AgentState:
     seek_target: str = ""                   # agent_id being chased down to confront over a rumor
     seek_text: str = ""                     # the confrontation opener to use on arrival
     seek_rumor_id: str = ""                 # the rumor being confronted (moves with seek_target/seek_text)
+    seek_wish: dict | None = None           # {"wish", "who", "minute"}: went to find someone for a wish
     seek_tries: int = 0                     # chase attempts so far (give up after 2)
     avoid_location: str = ""                # a shop to shun after hearing a bad rumor about its owner
     meals_bought: int = 0                   # lifetime paid meals (throttles the "had a meal" memory)

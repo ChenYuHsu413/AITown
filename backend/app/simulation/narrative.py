@@ -49,7 +49,7 @@ MAJOR = frozenset({
 # background.
 NOTABLE = frozenset({
     "wish_frustrated",
-    "milestone", "jealous", "moved_apart", "reconcile_failed",
+    "milestone", "jealous", "moved_apart", "reconcile_failed", "talk_settled", "talk_broke_down",
     "fell_ill", "recovered",
     "work_started", "work_failed", "work_sold", "work_gifted", "menu_added", "skill_up",
     "collab_joined", "collab_declined",
@@ -95,6 +95,8 @@ _PHRASES: dict[str, tuple[str, str]] = {
     "reconciled": ("{a} and {b} talked it out", "{a}和{b}把話說開了"),
     "reconcile_failed": ("{a} tried to talk things out with {b}, and it did not work",
                          "{a}想和{b}把話說開,這次沒有成功"),
+    "talk_settled": ("{a} and {b} talked something out", "{a}和{b}把一件事談定了"),
+    "talk_broke_down": ("{a} and {b} tried to talk something out, and it broke down", "{a}和{b}談一件事,談崩了"),
     "milestone:up": ("{a} and {b} grew closer", "{a}和{b}的關係更近了一步"),
     "milestone:distant": ("{a} and {b} drifted apart", "{a}和{b}漸漸疏遠了"),
     "confide": ("{a} opened up to {b}", "{a}向{b}吐露了心事"),

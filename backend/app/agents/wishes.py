@@ -799,6 +799,18 @@ def _directive_for(agent: "Agent", world: "World", req: Requirement, now: int) -
 # ---- blocked days & frustration (spec D) ------------------------------------
 
 
+def count_sought_meeting(wish: "Wish", who: str) -> bool:
+    """A meeting kept, for this wish: the owner went to find ``who`` for it and the
+    two really talked (decision._count_sought_meeting). Returns True if it counted."""
+    if wish.status != "active":
+        return False
+    for r in wish.requirements:
+        if r.kind == "meetups_kept" and not r.completed and r.target in ("", who):
+            r.progress += 1
+            return True
+    return False
+
+
 def note_blocked(agent: "Agent", wish: "Wish", now: int) -> bool:
     """Record that today was a blocked day for this wish. Distinct and consecutive:
     a second block on the same day is a no-op, and a gap resets the streak to 1.
@@ -1102,6 +1114,7 @@ def generation_material(agent: "Agent", world: "World", day: int, residue: str =
     """Everything the reflection is allowed to build a wish out of, assembled by
     rules. Biography first: those lines are the sediment of the life so far, and they
     are what makes one chapter follow from another instead of restarting."""
+    from . import bonds as bonds_mod
     from . import facts as facts_mod
     from . import works as works_mod
     from .actions import object_phrase as _object_phrase
@@ -1136,6 +1149,9 @@ def generation_material(agent: "Agent", world: "World", day: int, residue: str =
         "memories": memories,
         "residue": residue,
         "relationships": {"closest": close, "friction": friction},
+        # Where they stand -- a couple, just apart, turned down -- so a wish can grow
+        # from it (raw text; the caller resolves names).
+        "standing": bonds_mod.standing_all(agent, world, (day - 1) * 24 * 60 + 12 * 60),
         "routine": routine,
         "unvisited_locations": unvisited,
         "no_regular_overlap_with": strangers,

@@ -85,6 +85,50 @@ class Confession(unittest.TestCase):
         fond(self.a, self.world.agents["lengyue"], stage="dating")
         self.assertNotIn("confess:azong", self.keys(self.a))
 
+    def test_a_crush_is_never_confided_to_the_one_it_is_about(self):
+        d = self.engine.decisions
+        for s in list(d.secrets.secrets_of("jiji")):
+            d.secrets.resolve(s.id, NOW, "cleared for the test")
+        self.a.rel("azong").romance = romance_mod.CRUSH + 1
+        d._maybe_crush(self.a, self.b, NOW)
+        crush = next(s for s in d.secrets.active_secrets_of("jiji") if romance_mod.is_crush_text(s.text))
+        other = self.world.agents["lengyue"]
+        for x in (self.b, other):
+            self.a.rel(x.id).trust = 100
+        told = {"azong": 0, "lengyue": 0}
+        for i in range(300):
+            for x in (self.b, other):
+                if d._maybe_confide(self.a, x, NOW + i) is not None:
+                    told[x.id] += 1
+                    d.secrets.secrets[crush.id].confided_to.pop(x.id, None)
+        self.assertEqual(told["azong"], 0)               # never to them -- that is the confession's job
+        self.assertGreater(told["lengyue"], 0)           # to a friend, yes
+
+    def test_a_couple_forming_lays_both_crush_secrets_to_rest(self):
+        d = self.engine.decisions
+        fond(self.a, self.b, romance=romance_mod.CRUSH + 1, stage="none")
+        fond(self.b, self.a, romance=romance_mod.CRUSH + 1, stage="none")
+        d._maybe_crush(self.a, self.b, NOW)
+        self.b.rel("jiji").romance_stage = "none"
+        d._maybe_crush(self.b, self.a, NOW)
+        crushes = lambda who: [s for s in d.secrets.active_secrets_of(who) if romance_mod.is_crush_text(s.text)]
+        self.assertTrue(crushes("jiji") and crushes("azong"))
+        d._settle_confession(self.world, {"kind": "confess", "from": "jiji", "to": "azong", "accepted": True}, NOW)
+        self.assertEqual(crushes("jiji") + crushes("azong"), [])
+
+    def test_turned_down_by_them_waits_30_days_for_them_only(self):
+        from backend.app.agents import facts as facts_mod
+        fond(self.a, self.b)
+        fond(self.a, self.world.agents["lengyue"])
+        day = NOW // DAY_MIN
+        self.world.facts.append(facts_mod.make(
+            "relationship", "jiji", "x", (day - 20) * DAY_MIN, "azong", f"event:romance_rejected:{(day - 20) * DAY_MIN}"))
+        keys = self.keys(self.a)
+        self.assertNotIn("confess:azong", keys)          # 20 days after azong said no
+        self.assertIn("confess:lengyue", keys)           # someone else: the ordinary 14-day cooldown only
+        self.world.facts[-1]["minute"] = (day - 30) * DAY_MIN
+        self.assertIn("confess:azong", self.keys(self.a))
+
     def test_waiting_raises_the_odds_and_is_forgotten_when_it_lapses(self):
         fond(self.a, self.b, romance=60)
         self.a.state.eligible_since = {"confess:azong": NOW // DAY_MIN - 5}

@@ -137,6 +137,14 @@ structure. `speech` is free text only where noted.
 | `child_born` | parent / parent | their home | the baby's name | - | `{name, gender}` |
 | `child_adopted` | parent / parent | their home | the child's name | - | `{child}` (the new resident's id) |
 
+| `talk_settled` / `talk_broke_down` | the owner of the matter (whose wish or chapter it was) / the other | where they talked | - (the matter is private; the fact ledger holds it) | - | - |
+
+A work's `status` may also be `cancelled`: a repeat of a work the maker already
+finished, stopped and kept on the record (the maker gets a memory saying why).
+A `promise_made` from a joint outing carries the third person in both sides'
+memories; the turn field `accepts` (a clear yes to the other's plan) and the plan's
+`with` are dialogue-turn fields, not event fields.
+
 A newborn is a family member (`family[]` in the snapshot), not an agent, and never an
 event actor. An adopted child is a resident (age 5-12) and is never part of any
 romance event, option or prompt.

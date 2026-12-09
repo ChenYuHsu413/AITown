@@ -678,6 +678,8 @@ class ConvPlan:
     confession: dict | None
     turns: list = field(default_factory=list)       # lines generated so far
     providers: list = field(default_factory=list)   # "provider/model" per line
+    matters: list = field(default_factory=list)     # what is at stake between them (see _talk_matters)
+    catchphrase_used: set = field(default_factory=set)
 
     def preview(self, agent_id: str) -> str:
         """The user-side prompt this speaker would see for an opening line -- what
@@ -725,6 +727,8 @@ class DecisionEngine:
         return out
 
     def __post_init__(self) -> None:
+        self.gate_stats: collections.Counter = collections.Counter()   # repeat projects refused
+        self.talk_stats: collections.Counter = collections.Counter()   # talk outcomes judged
         if self.embedder is None:
             from ..llm.embeddings import MockEmbedding
             self.embedder = MockEmbedding()
@@ -1192,6 +1196,8 @@ class DecisionEngine:
                 self.outbox.append(actions_mod.fail(agent, act, texts.T("fail_missed_person", who=act["seek"]), now))
                 return ""
             self.outbox.append(actions_mod.approach(agent, world, act, now))
+            if act.get("wish"):      # they went to find this person for a wish; a talk now is a meeting kept
+                agent.state.seek_wish = {"wish": act["wish"], "who": act["seek"], "minute": now}
             return act["seek"]
         beat, obj = actions_mod.land(agent, world, act, now)
         self.outbox.append(beat)
@@ -1564,7 +1570,7 @@ class DecisionEngine:
         at = (day - 1) * 24 * 60                                # the reflection's own day
         for item in material["biography"] + material["memories"]:
             item["text"] = _resolve_placeholders(item["text"], world, at)
-        for key in ("town_objects", "my_actions", "facts"):
+        for key in ("town_objects", "my_actions", "facts", "standing"):
             material[key] = [_resolve_placeholders(t, world, at) for t in material.get(key) or []]
         material["project"] = _resolve_placeholders(material.get("project") or "", world, at)
         rejection = ""
@@ -1828,7 +1834,9 @@ class DecisionEngine:
                                "promises": [_resolve_placeholders(p, world, material["window"]["end_minute"])
                                             for p in material.get("promises") or []],
                                "actions": [_resolve_placeholders(p, world, material["window"]["end_minute"])
-                                           for p in material.get("actions") or []]},
+                                           for p in material.get("actions") or []],
+                               **{k: [_resolve_placeholders(p, world, material["window"]["end_minute"])
+                                      for p in material.get(k) or []] for k in ("cause", "facts")}},
                     outcome, chapters_mod.relationship_summary_lines(material, world)),
                 agent_id=agent.id, sim_minute=material["window"]["end_minute"],
                 schema={"type": "object"}, max_tokens=300 if builders.lang_is_zh() else 200,
@@ -1844,6 +1852,11 @@ class DecisionEngine:
             print(f"[chapter] closure reflection failed for {agent.id} ({err!r}); using template line", flush=True)
             return None
         return chapters_mod.validate_closure_output(res.parsed, material)
+
+    def secret_is_about(self, secret, person: Agent) -> bool:
+        """The secret concerns ``person``: its ``about``, or their name in its words."""
+        return (secret.about == person.id or self.secret_subject(secret) == person.id
+                or person.name in secret.text or texts.display_name(person.id) in secret.text)
 
     @staticmethod
     def secret_subject(secret) -> str:
@@ -1935,21 +1948,20 @@ class DecisionEngine:
         """Decide whether ``a`` confides one of their OWN secrets in ``b`` -- pure
         Python, no LLM. Gated on trust vs. the secret's sensitivity (more private ->
         higher bar); each secret is confided to a person at most once; a low mood
-        makes confiding likelier. Resolved secrets are never confided. Confiding a
-        worry straight to the person it is *about* resolves it. Returns a descriptor
+        makes confiding likelier. Resolved secrets are never confided, and a secret
+        is never confided to the person it is about: telling them is not confiding
+        (a crush is said out loud only by the confession track). Returns a descriptor
         (for the prompt + a confide event) or None (the common case)."""
         rel = a.rel(b.id)
         eligible = [
             s for s in self.secrets.active_secrets_of(a.id)           # resolved secrets are laid to rest
             if not self.secrets.knows(s.id, b.id)                      # b isn't owner and hasn't been told
             and rel.trust >= CONFIDE_TRUST_BASE + s.sensitivity * 30
+            and not self.secret_is_about(s, b)
         ]
         if not eligible:
             return None
-        # If a worry is *about* the listener, opening up to them is the whole point --
-        # prefer it over a merely weightier unrelated secret.
-        about_matches = [s for s in eligible if s.about and s.about == b.id]
-        secret = max(about_matches or eligible, key=lambda s: s.sensitivity)
+        secret = max(eligible, key=lambda s: s.sensitivity)
         p = min(CONFIDE_MAX_P,
                 0.15 + rel.trust / 200 + (0.1 if a.state.mood in ("worried", "upset") else 0.0))
         seed = int(hashlib.sha256(f"confide|{a.id}|{b.id}|{secret.id}|{now}".encode()).hexdigest()[:8], 16)
@@ -1962,11 +1974,6 @@ class DecisionEngine:
         self.secrets.record_confide(secret.id, b.id, now)
         rel.trust += 3; rel.clamp()                                    # confiding deepens the confider's trust
         br = b.rel(a.id); br.friendship += 4; br.clamp()              # being trusted feels good
-        # Confiding to the very person the worry is about closes it out.
-        if secret.about and secret.about == b.id:
-            self._resolve_secret(
-                a, secret, now,
-                f"{a.id.capitalize()} finally found the courage to open up to {b.id.capitalize()}.")
         return {"secret_id": secret.id, "text": secret.text, "from": a.id, "to": b.id}
 
     async def _maybe_leak(self, b: Agent, c: Agent, world: World, now: int) -> dict | None:
@@ -2129,6 +2136,7 @@ class DecisionEngine:
             mine = ctx[confession["from"]]
             if mine["romance"] == self._ROMANCE_PHRASE["crushing"]:
                 mine["romance"] = self._ROMANCE_CONFESSING
+        matters = [] if (intimate or is_confront) else self._talk_matters(a, b, world)
         tense = intimate or self._tense_pair(a, b)
         min_turns = pacing.DIALOGUE_INTIMATE_MIN_TURNS if intimate else 2
         # Count the conversation against the daily budget at initiation (serialized
@@ -2145,7 +2153,7 @@ class DecisionEngine:
             # one line + its JSON fields; Chinese runs ~2-3x the tokens per character
             max_tokens=320 if builders.lang_is_zh() else 220,
             is_confront=is_confront, confront_rumor_id=confront_rumor_id,
-            shared_rumors=shared_rumors, confided=confided, confession=confession,
+            shared_rumors=shared_rumors, confided=confided, confession=confession, matters=matters,
         )
 
     async def plan_day(self, agent: Agent, world: World, day: int, now: int) -> dict:
@@ -2173,15 +2181,57 @@ class DecisionEngine:
                 max_tokens=400 if builders.lang_is_zh() else 260, validate=ok,
                 per_call_timeout=DIALOGUE_PROVIDER_TIMEOUT_S, no_floor=True)
             plan = dayplan_mod.validate(res.parsed, agent, world, day)
+            repeat = await self._project_repeat(agent, world, plan, now)
+            if repeat is not None:
+                plan["project"] = None
+                plan.setdefault("dropped", []).append(f"project: repeats {repeat['name'][:24]}")
+                self.gate_stats["repeat_projects"] += 1
             shared = [d for d in plan.get("dropped") or [] if d.startswith("action: states a shared outcome")]
-            if not shared or attempt:
+            if not (shared or repeat is not None) or attempt:
                 return plan
+            why = []
+            if shared:
+                why.append("an action told something as done together with someone (" + "; ".join(shared)
+                           + "). Tell every action from their own side only -- what they set out to do or "
+                           "whom they go to find -- never what the other person does.")
+            if repeat is not None:
+                why.append(texts.T("project_repeat_refused", name=repeat["proposed"], orig=repeat["name"],
+                                   done=texts.T("project_done" if repeat["status"] not in works_mod.LIVE
+                                                else "project_making"),
+                                   day=repeat.get("completed_day") or repeat.get("started_day")))
             messages = messages[:-1] + [{"role": "user", "content": messages[-1]["content"] + (
-                "\n\nYour previous answer was refused: an action told something as done together with "
-                "someone (" + "; ".join(shared) + "). Tell every action from their own side only -- what "
-                "they set out to do or whom they go to find -- never what the other person does. "
-                "Answer again in full.")}]
+                "\n\nYour previous answer was refused: " + " ".join(why) + " Answer again in full.")}]
         return plan
+
+    async def _project_repeat(self, agent: Agent, world: World, plan: dict, now: int) -> dict | None:
+        """The "already made" gate for a proposed project, as for wishes: the same
+        name, or near-copy wording, of a work of theirs that is finished or under way
+        is a repeat outright; a resemblance goes to the same one yes/no judgement
+        (fact_redo); with no judge, only the near-copy rule stands."""
+        new = (plan.get("project") or {}).get("new")
+        if not new:
+            return None
+        hit, score = works_mod.duplicate_of(world, agent.id, new["name"])
+        if hit is None or score < pacing.FACT_SUSPECT_SIMILARITY:
+            return None
+        found = {**hit, "proposed": new["name"]}
+        if score >= pacing.FACT_REDO_SIMILARITY:
+            return found
+        try:
+            res = await self.router.generate(
+                task="fact_redo",
+                messages=builders.fact_redo_prompt(
+                    hit.get("completed_day") or hit.get("started_day"),
+                    texts.T("fact_work_redo", name=hit["name"]), new["name"], new["name"]),
+                agent_id=agent.id, sim_minute=now, schema={"type": "object"}, max_tokens=40,
+                validate=lambda r: isinstance(r.parsed, dict) and isinstance(r.parsed.get("redo"), bool),
+                per_call_timeout=30.0, no_floor=True)
+        except builders.RosterNotLoadedError:
+            raise
+        except Exception as err:
+            print(f"[works] repeat judge unavailable for {agent.id} ({err!r}) -- structure alone decides", flush=True)
+            return None
+        return found if res.parsed.get("redo") else None
 
     # A crush is carried privately: saying it out loud is the romance track's call
     # (a confession scene arrives as an explicit intent), never a line's whim.
@@ -2238,6 +2288,11 @@ class DecisionEngine:
             "romance": (self._ROMANCE_PHRASE.get(getattr(rel, "romance_stage", "") or "", "")
                         if romance_mod.eligible_pair(me, other) else ""),
             "estranged": bool(rel.estranged),
+            "standing": [_resolve_placeholders(x, world, now)
+                         for x in bonds_mod.standing_lines(me, other, world, now)],
+            "settled": [_resolve_placeholders(texts.T("fact_line", day=f["day"], text=f["text"]), world, now)
+                        for f in facts_mod.of(world, me.id, ("talk",)) if f.get("other") == other.id][-3:],
+            "catchphrase": me.profile.catchphrase,
             "impression": impression, "memories": list(mems), "recent": recent,
             "wishes": wishes, "private": private, "intents": list(intents), "role": role,
         }
@@ -2297,10 +2352,14 @@ class DecisionEngine:
         while len(plan.turns) < plan.max_turns:
             n = len(plan.turns)
             sp = first if n % 2 == 0 else second
-            messages = builders.dialogue_turn_prompt(plan.ctx[sp.id], plan.turns, n + 1,
-                                                     plan.max_turns, plan.min_turns)
+            cp_ok = self._catchphrase_ok(plan, sp)
+            messages = builders.dialogue_turn_prompt({**plan.ctx[sp.id], "catchphrase_ok": cp_ok},
+                                                     plan.turns, n + 1, plan.max_turns, plan.min_turns)
             res = await call(sp, messages, lambda r, sp=sp: self._turn_ok(r, sp, plan))
             turn = self._clean_turn(res.parsed, sp, plan.ctx[sp.id].get("role") == "accused")
+            turn["text"], used = self._keep_catchphrase(turn["text"], sp.profile.catchphrase, cp_ok)
+            if used:
+                plan.catchphrase_used.add(sp.id)
             plan.turns.append(turn)
             plan.providers.append(f"{res.provider}/{res.model}")
             if turn["storm_off"] or (turn["end"] and len(plan.turns) >= plan.min_turns):
@@ -2308,6 +2367,41 @@ class DecisionEngine:
         top = collections.Counter(plan.providers).most_common(1)
         provider, _, model = (top[0][0] if top else "mock/mock-1").partition("/")
         return DialogueResult(parsed=self._aggregate(plan), provider=provider, model=model)
+
+    @staticmethod
+    def _catchphrase_ok(plan: ConvPlan, sp: Agent) -> bool:
+        """A verbal tic is occasional: at most once in a conversation, only in the
+        speaker's opening line of it, and never in a scene that matters too much for
+        it -- a confession or any heart scene, a confrontation, a confiding, or
+        while either of them is in mourning."""
+        if not sp.profile.catchphrase or sp.id in plan.catchphrase_used:
+            return False
+        if plan.confession is not None or plan.is_confront or plan.confided:
+            return False
+        if any(x.state.mourning for x in (plan.a, plan.b)):
+            return False
+        return not any(t.get("speaker_id") == sp.id for t in plan.turns)
+
+    @staticmethod
+    def _keep_catchphrase(text: str, phrase: str, allowed: bool) -> tuple[str, bool]:
+        """Enforce the rule on the line itself: a tic said where it may not be is
+        taken out; where it may, only its first occurrence stays."""
+        # The tic as a tic: the phrase with its dash, or its bare words opening the
+        # line or set off by a comma -- never the same words inside an ordinary
+        # sentence ("我跟你說過" stays as it is).
+        bare = phrase.rstrip("—-─ ")
+        if not phrase or not bare:
+            return text, False
+        tic = re.compile(re.escape(bare) + r"\s*(?:[—─-]+|[,,、](?=\S))\s*|^\s*" + re.escape(bare) + r"\s*(?=[^過了著])")
+        hits = list(tic.finditer(text))
+        if not hits:
+            return text, False
+        if allowed:
+            first = hits[0]
+            rest = tic.sub("", text[first.end():])
+            return (text[:first.end()] + rest).strip(), True
+        out = tic.sub("", text).lstrip(",,、 —").strip()
+        return out or text, False
 
     @staticmethod
     def _turn_ok(r: object, sp: Agent, plan: ConvPlan) -> bool:
@@ -2363,6 +2457,7 @@ class DecisionEngine:
                 "sentiment": unit("sentiment", 0.5), "trust_signal": unit("trust_signal", 0.0),
                 "conflict_signal": unit("conflict_signal", 0.0),
                 "tells": str(p.get("tells") or "").strip(), "plan": plan,
+                "accepts": p.get("accepts") is True,
                 "admitted": admitted if accused and isinstance(admitted, bool) else None}
 
     @staticmethod
@@ -2436,6 +2531,8 @@ class DecisionEngine:
                 x.state.mood_note = texts.T("note_talk_good" if moved > 0 else "note_talk_bad", other=y.id)
         a.state.last_talk_minute[b.id] = now
         b.state.last_talk_minute[a.id] = now
+        for x, y in ((a, b), (b, a)):
+            self._count_sought_meeting(x, y, now)
         milestone = self._detect_milestone(a, b, f_before, now)
 
         # Romance: a confession settles by rule (its own scene just played); any
@@ -2449,6 +2546,7 @@ class DecisionEngine:
                 sides = {x.id: (per_side.get(x.id) or signals) for x in (a, b)}
                 romance_events.append(self._settle_reconcile(
                     world, plan.confession, sides, any(t.get("storm_off") for t in turns), now))
+                plan.confession["failed"] = romance_events[-1]["verb"] == "reconcile_failed"
             elif kind == "propose":
                 romance_events.append(self._settle_proposal(world, plan.confession, now))
             else:
@@ -2466,6 +2564,82 @@ class DecisionEngine:
         beats += works_mod.lesson(world, a, b, now // (24 * 60) + 1)
         beats += works_mod.settle_invite(world, a, b, sentiments, self.wish_run_seed, now)
         return turns, signals, confrontation, milestone, romance_events, beats
+
+    @staticmethod
+    def _count_sought_meeting(x: Agent, y: Agent, now: int) -> None:
+        """``x`` went looking for ``y`` for a wish and the two really talked: for that
+        wish it is a meeting kept (Era 3: Aisi sought Lengyue seven times and the
+        wish's meetups_kept never moved, because only an arranged meetup counted)."""
+        sw = x.state.seek_wish
+        if not sw or sw.get("who") != y.id or now - int(sw.get("minute", -10**9)) > 3 * 60:
+            return
+        x.state.seek_wish = None
+        wish = next((w for w in x.wishes if w.id == sw.get("wish") and w.status == "active"), None)
+        if wish is not None:
+            wishes_mod.count_sought_meeting(wish, y.id)
+
+    # ---- item 9: did the talk settle anything? -------------------------------------
+    _TALK_OUT_RE = re.compile(r"說開|談開|說清楚|講清楚|問清楚|談清楚|把話說|誤會|道歉|和好|解開|talk (?:it|things) out|clear the air|apolog|misunderstand")
+
+    def _talk_matters(self, a: Agent, b: Agent, world: World) -> list[dict]:
+        """What is at stake between these two: a wish or a pursuit of either side
+        that reaches toward the other, and a pending worry about the other. Only
+        such a talk is judged for an outcome. A matter these two already settled
+        is not at stake again."""
+        out: list[dict] = []
+        for x, y in ((a, b), (b, a)):
+            settled = {f["meta"].get("ref") for f in facts_mod.of(world, x.id, ("talk",))
+                       if f.get("other") == y.id and str(f.get("source", "")).startswith("talk_settled")
+                       and f.get("meta")}
+            for w in wishes_mod.active_wishes(x):
+                about = any(getattr(r, "target", "") == y.id for r in w.requirements) \
+                    or texts.mentions(f"{w.title} {w.statement}", y.id)
+                if about and w.id not in settled:
+                    out.append({"id": f"w{len(out) + 1}", "owner": x.id, "kind": "wish", "ref": w.id,
+                                "title": w.title or w.statement[:30],
+                                "talk_out": bool(self._TALK_OUT_RE.search(f"{w.title} {w.statement}"))})
+            ch = x.chapter
+            if ch is not None and ch.chapter_type == "pursuit" and texts.mentions(
+                    f"{ch.title} {ch.goal} {ch.narrative}", y.id) \
+                    and ch.id not in settled \
+                    and not any(m["owner"] == x.id and m["kind"] == "wish" for m in out):
+                out.append({"id": f"w{len(out) + 1}", "owner": x.id, "kind": "chapter", "ref": ch.id,
+                            "title": ch.title, "talk_out": False})
+        return out[:4]
+
+    async def judge_talk(self, plan: ConvPlan, world: World) -> dict | None:
+        """One structured judgement after a conversation that bears on something at
+        stake: was it talked out (settled), left open (unfinished), or did it break
+        down? The verdict is about what was said by both; it decides nothing for
+        either of them -- the rules apply it. None when nothing was at stake or the
+        judge could not be reached (then nothing is recorded)."""
+        if not plan.matters or len(plan.turns) < 2:
+            return None
+        ids = {m["id"] for m in plan.matters}
+        names = {plan.a.id: plan.a.name, plan.b.id: plan.b.name}
+        try:
+            res = await self.router.generate(
+                task="talk_outcome",
+                messages=builders.talk_outcome_prompt(
+                    [{**m, "owner_name": names[m["owner"]],
+                      "title": _resolve_placeholders(m["title"], world, plan.init_minute)} for m in plan.matters],
+                    plan.turns),
+                agent_id=plan.a.id, sim_minute=plan.init_minute, schema={"type": "object"}, max_tokens=60,
+                validate=lambda r: (isinstance(r.parsed, dict)
+                                    and r.parsed.get("matter") in ids | {"none"}
+                                    and r.parsed.get("result") in ("settled", "unfinished", "broke_down")),
+                per_call_timeout=30.0, no_floor=True)
+        except builders.RosterNotLoadedError:
+            raise
+        except Exception as err:
+            print(f"[talk] outcome judge unavailable for {plan.a.id}/{plan.b.id} ({err!r})", flush=True)
+            return None
+        mid, result = res.parsed["matter"], res.parsed["result"]
+        if mid == "none" or result == "unfinished":
+            self.talk_stats[result if mid != "none" else "none"] += 1
+            return None
+        self.talk_stats[result] += 1
+        return {**next(m for m in plan.matters if m["id"] == mid), "result": result}
 
     def _settle_turn_consequences(self, plan: ConvPlan, world: World, turns: list, now: int) -> list[dict]:
         """Rules read structured signals off the lines -- the model never applies a
@@ -2607,11 +2781,38 @@ class DecisionEngine:
                     return lid
         return ""
 
+    @staticmethod
+    def _no_plans_scene(plan: ConvPlan) -> bool:
+        """A confession turned down, an ending, or a falling-out that did not mend:
+        the scene settles nothing else."""
+        c = plan.confession or {}
+        return (c.get("kind") == "breakup" or (c.get("kind") == "confess" and not c.get("accepted"))
+                or (c.get("kind") == "reconcile" and bool(c.get("failed"))))
+
+    @staticmethod
+    def _person_id(world: World, name: object, exclude: tuple = ()) -> str:
+        n = str(name or "").strip().lower()
+        if not n:
+            return ""
+        for p in world.agents.values():
+            if p.id not in exclude and n in (p.id, p.name.lower(), texts.display_name(p.id).lower()):
+                return p.id
+        return ""
+
     def _promise_from(self, plan: ConvPlan, world: World, turns: list, now: int) -> dict | None:
         """A promise needs both voices: one side proposes a concrete meeting and the
         other names the same place later. The last voiced day/hour wins. It becomes
         a real appointment on the existing meetup machinery, flagged ``promised`` so
         keeping or missing it is remembered."""
+        if self._no_plans_scene(plan):
+            return None
+        voiced = [t for t in turns if t.get("plan")]
+        # Item 11: one side proposes, the other's next line clearly says yes -> both voiced it.
+        for i, t in enumerate(turns[:-1]):
+            nxt = turns[i + 1]
+            if t.get("plan") and nxt.get("accepts") and nxt.get("speaker_id") != t.get("speaker_id") \
+                    and not nxt.get("plan"):
+                nxt["plan"] = dict(t["plan"])
         voiced = [t for t in turns if t.get("plan")]
         if len({t.get("speaker_id") for t in voiced}) < 2:
             return None
@@ -2631,6 +2832,9 @@ class DecisionEngine:
         if minute < now + 60 or a.state.pending_meetup or b.state.pending_meetup:
             return None
         appt = {"location": loc, "minute": minute, "promised": True}
+        third = self._person_id(world, last["plan"].get("with") or earlier["plan"].get("with"), (a.id, b.id))
+        if third:
+            appt["with"] = third      # going together to see someone: each holds the outing
         a.state.pending_meetup = {**appt, "partner": b.id}
         b.state.pending_meetup = {**appt, "partner": a.id}
         day = now // (24 * 60)
@@ -2639,7 +2843,8 @@ class DecisionEngine:
         for x, y in ((a, b), (b, a)):
             x.memory.add(MemoryItem(
                 minute=now, importance=5, kind="conversation", tags=["promise"],
-                text=texts.T("promise_made", other=y.id, loc=loc, day=minute // (24 * 60) + 1, hour=hour)))
+                text=texts.T("promise_made", other=y.id, loc=loc, day=minute // (24 * 60) + 1, hour=hour)
+                + (texts.T("promise_with", who=third) if third else "")))
         return {"verb": "promise_made", "actor": a.id, "target": b.id, "location": loc, "at": minute}
 
     # ---- romance (an independent track; see romance.py) --------------
@@ -2708,6 +2913,11 @@ class DecisionEngine:
         day = now // (24 * 60)
         if conf["accepted"]:
             self._set_pair_stage(a, b, "dating", now)
+            # The feeling each kept quietly for the other is out in the open now.
+            for x, y in ((a, b), (b, a)):
+                for s in self.secrets.active_secrets_of(x.id):
+                    if s.about == y.id and romance_mod.is_crush_text(s.text):
+                        self._resolve_secret(x, s, now, texts.T("crush_answered", other=y.id))
             a.rel(b.id).romance = max(a.rel(b.id).romance, romance_mod.CONFESS_ROMANCE)
             self._biography(a, texts.T("confessed_yes", other=b.id), now, b.id, f"loc:{a.state.location}")
             self._biography(b, texts.T("confessed_to_me_yes", other=a.id), now, a.id, f"loc:{b.state.location}")
@@ -2925,7 +3135,9 @@ class DecisionEngine:
         # at the daily settlement (agents/life.py).
         res = await self.router.generate(
             task="reflection",
-            messages=builders.reflection_prompt(agent, events, open_secrets),
+            messages=builders.reflection_prompt(
+                agent, events, open_secrets,
+                [_resolve_placeholders(x, world, now) for x in bonds_mod.standing_all(agent, world, now)]),
             agent_id=agent.id,
             sim_minute=now,
             schema={"type": "object"},
@@ -3097,20 +3309,26 @@ class DecisionEngine:
                      f"say so gently and honestly -- you are not ending things between you."))
         if kind == "breakup":
             return ((f"You have decided to end your romantic relationship with {to.name}. Say it plainly "
-                     f"and honestly, without cruelty. You are telling them, not asking."),
+                     f"and honestly, without cruelty. You are telling them, not asking. It is not easy for "
+                     f"you either; nothing gets patched up in this conversation, and it makes no plans."),
                     (f"{fr.name} has come with something heavy to say about the two of you. "
-                     f"How you take it is yours."))
+                     f"How you take it is yours. Whatever you say, this conversation makes no plans."))
         if kind == "reconcile":
             return ((f"You came to talk things out with {to.name}: the bad blood between you has gone on "
                      f"long enough. Say your part honestly; how they take it is up to them."),
                     (f"{fr.name} sought you out; it seems to be about the bad blood between you. "
                      f"How you answer is yours."))
         return ((f"You have decided this is the moment to tell {to.name} you have romantic feelings "
-                 f"for them -- sincere, a little nervous."),
+                 f"for them -- sincere, a little nervous. If {to.name} turns you down, it hurts: take it "
+                 f"with what grace you can, but you are not relieved or lighter for it, and you know "
+                 f"things will be awkward between you two for a while."),
                 (f"If {fr.name} opens up about romantic feelings: you feel the same way, and you say "
                  f"yes, warmly.") if scene["accepted"] else
                 (f"If {fr.name} opens up about romantic feelings: you don't feel the same, and you "
-                 f"turn them down gently and kindly, never cruelly."))
+                 f"turn them down gently and kindly, never cruelly. You know it hurts them and that "
+                 f"things will be awkward between you two for a while: don't smooth it over, don't say "
+                 f"it brings you closer or changes nothing, and don't invite them anywhere or suggest "
+                 f"meeting up -- this conversation makes no plans."))
 
     def _settle_breakup(self, world: World, scene: dict, now: int) -> list[dict]:
         a, b = world.agents[scene["from"]], world.agents[scene["to"]]

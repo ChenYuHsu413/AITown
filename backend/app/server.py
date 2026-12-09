@@ -1081,6 +1081,16 @@ app = FastAPI(title="Gaobo Town (高柏小鎮)", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=ROOT / "frontend"), name="static")
 
 
+@app.middleware("http")
+async def revalidate_static(request, call_next):
+    """The modules change with the code; a browser that kept last week's names.js
+    printed new verbs raw ("瓏 estranged"). Make it ask every time (ETag -> 304)."""
+    response = await call_next(request)
+    if request.url.path.startswith("/static/") or request.url.path == "/":
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
 @app.get("/api/history")
 async def history(
     minute_from: int = 0, minute_to: int = 10**9, limit: int = 500, run_id: str = "",

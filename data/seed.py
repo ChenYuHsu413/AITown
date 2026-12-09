@@ -28,8 +28,7 @@ SPEECH_STYLE = {
     "jiji": "Waves off questions about himself with a joke and flips it back on you, "
             "fishing for your news (partly to keep the cafe's troubles covered).",
     "ange": "Short, matter-of-fact sentences; measures everything against how it's done at the bakery.",
-    "oula": "Talks fast, always half-way to the next stop; drops news in headlines; "
-            "opens with the verbal tic \"跟你說——\" (his alone).",
+    "oula": "Talks fast, always half-way to the next stop; drops news in headlines.",
     "lengyue": "Slow and precise; names the state she reads in you before getting to the point.",
     "azong": "Unhurried; reaches for vivid, picture-painting metaphors.",
     "xixi": "Hesitant, starts a sentence and pulls it back -- until a technical topic "
@@ -40,11 +39,16 @@ SPEECH_STYLE = {
     "long": "Says whatever comes to mind on the spot, unpolished, heedless of where it lands.",
     "kuaizheng": "Few words and slow, brief and mild, almost never asks a question back.",
 }
+# A verbal tic is data, not part of the style line: WHEN it may be said is a rule
+# (once in a conversation at most, never in a confession, confrontation or grief --
+# see decision._catchphrase_ok). Oula's is his alone, kept in zh in both languages.
+CATCHPHRASE = {"oula": "跟你說——"}
+
 # zh-native era: the same voices, transcribed.
 SPEECH_STYLE_ZH = {
     "jiji": "被問到自己的事時,總用一句玩笑帶過,再把話題丟回你身上,打聽你的近況(一部分是為了掩飾咖啡館的困境)。",
     "ange": "句子簡短、就事論事;什麼事都拿烘焙坊的做法來比較。",
-    "oula": "說話很快,人總是已經走到半路要趕下一站;講消息像在念頭條;開口必帶口頭禪「跟你說——」(只有他會這樣說)。",
+    "oula": "說話很快,人總是已經走到半路要趕下一站;講消息像在念頭條。",
     "lengyue": "說話緩慢而精準;切入正題前,會先點出她從你身上讀到的狀態。",
     "azong": "不疾不徐;喜歡用鮮明、畫面感十足的比喻。",
     "xixi": "說話猶豫,話說到一半又收回去——直到碰上技術話題,像開關被打開,他瞬間變得流暢又能言善道。",
@@ -499,6 +503,7 @@ def build_agents() -> list[Agent]:
     zh = texts.zh_native()
     for a in residents:                       # attach each resident's locked speech style + inclination
         a.profile.speech_style = (SPEECH_STYLE_ZH if zh else SPEECH_STYLE).get(a.id, "")
+        a.profile.catchphrase = CATCHPHRASE.get(a.id, "")
         if zh:                                # the same settings, in the town's language
             for g in a.profile.goals:
                 g["goal"] = GOALS_ZH.get(g["goal"], g["goal"])

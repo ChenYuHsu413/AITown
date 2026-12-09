@@ -67,7 +67,7 @@ const VERB_ICON = {
   landmark_done: 'palette', transition: 'shuffle', rain_start: 'rain', rain_end: 'sun', festival_start: 'star', festival_end: 'star',
   breakdown: 'wrench', repaired: 'wrench', day_summary: 'coins', broke: 'coins', secret_born: 'lock', week_close: 'coins',
   proposal_waits: 'ring', moved_in: 'home', moved_apart: 'home', broke_up: 'heartoff', jealous: 'heartoff',
-  estranged: 'split', reconciled: 'users', reconcile_failed: 'split',
+  estranged: 'split', reconciled: 'users', reconcile_failed: 'split', talk_settled: 'users', talk_broke_down: 'split',
   make: 'hammer', work_started: 'hammer', work_done: 'hammer', work_failed: 'flag', work_sold: 'coins', work_gifted: 'heart',
   menu_added: 'shop', skill_up: 'up', collab_joined: 'users', collab_declined: 'users',
   town_arrived: 'door', town_left: 'door', town_returned: 'door', fell_ill: 'pulse', recovered: 'pulse', died: 'candle',

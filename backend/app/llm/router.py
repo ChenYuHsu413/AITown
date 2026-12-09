@@ -118,6 +118,7 @@ TASK_TIERS: dict[str, str] = {
     "mourning": "smart",          # rare: one mourner's own memory of a death
     "work_content": "smart",      # rare (once per finished work): what the thing is
     "fact_redo": "normal",        # the wish gate's one yes/no: a redo of something already done?
+    "talk_outcome": "smart",      # after a talk with something at stake: settled / unfinished / broke down
 }
 
 

@@ -59,6 +59,15 @@ def present(agent: "Agent") -> bool:
     return getattr(agent.state, "status", "here") == "here"
 
 
+def turned_down_by(agent: "Agent", world: "World", other_id: str) -> int:
+    """The last day (0-based) ``other_id`` turned this resident's confession down, from
+    the fact ledger; a very old day if they never did."""
+    days = [f["minute"] // DAY for f in getattr(world, "facts", None) or []
+            if f["subject"] == agent.id and f.get("other") == other_id
+            and str(f.get("source", "")).startswith("event:romance_rejected")]
+    return max(days, default=-10**6)
+
+
 def romance_candidates(agent: "Agent", world: "World", now: int) -> list[Candidate]:
     st = agent.state
     if (st.pending_confession or st.pending_proposal or st.pending_breakup
@@ -73,6 +82,7 @@ def romance_candidates(agent: "Agent", world: "World", now: int) -> list[Candida
         rel = agent.rel(other.id)
         if (not mine and rel.romance_stage in ("none", "crushing")
                 and day - st.last_confess_day >= romance_mod.CONFESS_COOLDOWN_DAYS
+                and day - turned_down_by(agent, world, other.id) >= pacing.CONFESS_SAME_TARGET_DAYS
                 and rel.romance >= romance_mod.CONFESS_ROMANCE
                 and rel.friendship >= romance_mod.CONFESS_FRIEND):
             out.append(Candidate(f"confess:{other.id}", "confess", other.id,

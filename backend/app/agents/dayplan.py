@@ -115,6 +115,7 @@ def material(agent: "Agent", world: "World", decisions, day: int) -> dict:
     places = [res("{loc:" + lid + "}") for lid, loc in world.locations.items()
               if loc.kind != "home" or lid == agent.home]
     from . import actions as actions_mod
+    from . import bonds as bonds_mod
     from . import facts as facts_mod
     from . import works as works_mod
     project = works_mod.current(world, agent.id)
@@ -137,6 +138,8 @@ def material(agent: "Agent", world: "World", decisions, day: int) -> dict:
         "work_cost": dict(pacing.WORK_COST),
         "duty": _duty(agent), "usual": usual, "yesterday": yesterday, "talked": talked,
         "wishes": wishes, "chapter": chapter, "people": people, "tense": tense,
+        "standing": [res(x) for x in bonds_mod.standing_all(agent, world, day_start)],
+        "partner": (bonds_mod.partner_of(agent, world).name if bonds_mod.partner_of(agent, world) else ""),
         "promise": promise, "places": places, "money": int(agent.state.money),
         "objects": objects[-6:], "did": did,
     }

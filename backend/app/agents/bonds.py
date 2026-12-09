@@ -194,3 +194,73 @@ def break_up(leaver: "Agent", other: "Agent", now: int) -> None:
     mood_mod.nudge(leaver, -pacing.BREAKUP_MOOD_LEAVER, texts.T("note_breakup", other=other.id))
     mood_mod.nudge(other, -pacing.BREAKUP_MOOD_LEFT, texts.T("note_breakup", other=leaver.id))
     other.state.mood = "upset"
+
+
+# ---- where two people stand: the settled state of a bond, for prompts ----------
+# Read from rule state and the fact ledger only. Second person, one person's side:
+# what THEY know of where the two of them stand. A minor is never in a romance line.
+
+def _fact(me_id: str, other_id: str, verb: str, world: "World") -> dict | None:
+    hits = [f for f in getattr(world, "facts", None) or []
+            if f["subject"] == me_id and f.get("other") == other_id
+            and str(f.get("source", "")).startswith(f"event:{verb}:")]
+    return max(hits, key=lambda f: f["minute"]) if hits else None
+
+
+def standing_lines(me: "Agent", other: "Agent", world: "World", now: int) -> list[str]:
+    """Where ``me`` and ``other`` stand -- a couple, just apart, just turned down,
+    fallen out, or watching them be with someone else. Each line carries its day
+    and, where it matters, who moved first. [] for an ordinary bond."""
+    day = now // DAY + 1
+    rel = me.rel(other.id)
+    out: list[str] = []
+    romantic = romance_mod.eligible_pair(me, other)
+    stage = rel.romance_stage if romantic else "none"
+    since = rel.romance_stage_minute // DAY + 1
+    if stage in ("dating", "partners"):
+        f = _fact(me.id, other.id, "romance_dating", world)
+        opened = "" if f is None else ("me" if f["text"] == texts.T("fact_dating_a", other=other.id) else "them")
+        began = f["day"] if f is not None else since
+        out.append(texts.T("stand_dating", day=began, days=max(0, day - began),
+                           opener=texts.T("stand_opener_" + opened, other=other.id) if opened else ""))
+        if stage == "partners":
+            out.append(texts.T("stand_partners", day=since))
+        if me.state.lives_with == other.id:
+            out.append(texts.T("stand_cohabit"))
+    elif stage == "ended" and now - rel.romance_stage_minute <= pacing.MOVE_OUT_BREAKUP_DAYS * DAY:
+        f = _fact(me.id, other.id, "broke_up", world)
+        mine = f is not None and f["text"] == texts.T("fact_broke_up_a", other=other.id)
+        out.append(texts.T("stand_broke_up_me" if mine else "stand_broke_up_them", day=since))
+    if romantic and me.state.awkward_until.get(other.id, -1) >= now // DAY:
+        f = _fact(me.id, other.id, "romance_rejected", world)
+        if f is not None:
+            mine = f["text"] == texts.T("fact_rejected_a", other=other.id)
+            out.append(texts.T("stand_rejected_me" if mine else "stand_rejected_them", day=f["day"]))
+    if romantic and rel.romance_stage == "crushing":
+        partner = romance_mod.attached_to(other)
+        if partner and partner != me.id:
+            pf = other.rel(partner)
+            out.append(texts.T("stand_jealous", partner=partner, day=pf.romance_stage_minute // DAY + 1))
+    if rel.estranged:
+        out.append(texts.T("stand_estranged", day=rel.estranged_day + 1 if rel.estranged_day >= 0 else day))
+    return out
+
+
+def standing_all(me: "Agent", world: "World", now: int) -> list[str]:
+    """Every bond of this resident that stands somewhere particular, one line per
+    person, named -- for prompts that are not a conversation with that person."""
+    out = []
+    for oid in sorted(me.relationships):
+        other = world.agents.get(oid)
+        if other is None:
+            continue
+        lines = standing_lines(me, other, world, now)
+        if lines:
+            out.append(texts.T("stand_with", other=oid) + " ".join(lines))
+    return out
+
+
+def partner_of(me: "Agent", world: "World") -> "Agent | None":
+    pid = romance_mod.attached_to(me)
+    other = world.agents.get(pid) if pid else None
+    return other if other is not None and romance_mod.eligible_pair(me, other) else None

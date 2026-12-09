@@ -52,6 +52,7 @@ def build(payload: dict, run_id: str = ""):
     os.environ["AI_TOWN_LIVE"] = "0"
     os.environ["AI_TOWN_DB_URL"] = ""          # nothing below may reach a database
     os.environ["AI_TOWN_MOCK_MAKING"] = "1"    # the mock floor proposes and continues making projects
+    os.environ["AI_TOWN_MOCK_TALKS"] = "1"     # ...and judges talks with something at stake (hash, not reading)
     from backend.app.agents.decision import DecisionEngine
     from backend.app.llm.factory import build_router
     from backend.app.simulation import snapshot as snapshot_mod
@@ -145,6 +146,8 @@ async def main() -> None:
     print("works:", dict(collections.Counter(f"{w['category']}:{w['status']}" for w in world.works)))
     print("skills:", {a.id: {k: round(v, 2) for k, v in a.state.skills.items()} for a in world.agents.values() if a.state.skills})
     print("all verbs:", dict(sorted(verbs.items(), key=lambda kv: -kv[1])))
+    print("talk outcomes:", dict(engine.decisions.talk_stats))
+    print("gates:", dict(engine.decisions.gate_stats))
     extra = getattr(engine, "rehearsal_summary", None)
     if callable(extra):
         for line in extra():

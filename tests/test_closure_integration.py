@@ -91,24 +91,30 @@ class ClosureFlow(unittest.TestCase):
         verbs = [(e.minute, e.verb, e.actor) for e in engine.bus.events if e.verb in ("chapter_closed", "chapter_started")]
         closed = [v for v in verbs if v[1] == "chapter_closed" and v[2] == "aisi"]
         started = [v for v in verbs if v[1] == "chapter_started" and v[2] == "aisi"]
-        self.assertEqual(len(closed), 1, verbs)
         # The interlude ends and a chapter opens after the close. With the zh-native
         # era's tempo (2-4 day interludes, a 3-day ordinary cadence) a grown wish can
-        # open a second one inside this window -- that is phase 2b's business.
+        # open a second one inside this window -- and that wish may itself end (and
+        # close its chapter) before the window does: phase 2b's business. Phase 1's
+        # contract is one closure, then the interlude, then a new chapter.
         self.assertGreaterEqual(len(started), 1, verbs)
+        self.assertEqual(len([c for c in closed if c[0] < started[0][0]]), 1, verbs)
         self.assertLess(closed[0][0], started[0][0])
         # The interlude is over. WHICH chapter follows is phase 2b's business: if a
         # wish grew out of her material she is in a fresh pursuit, otherwise plain
         # ordinary days. Phase 1's contract is only that the interlude ends and a new
         # chapter opens.
-        self.assertIn(aisi.chapter.chapter_type, ("ordinary", "pursuit"))
+        # (or that pursuit has already ended and she is in its own interlude)
+        self.assertIn(aisi.chapter.chapter_type, ("ordinary", "pursuit", "interlude"))
         self.assertEqual(aisi.chapter_history[0].outcome, "completed")
 
         # interlude behaviour: at least one aimless drift decision during the interlude
         drifts = [t for t in engine.decisions.traces
                   if t.agent_id == "aisi" and "interlude" in t.decision.reason]
-        self.assertGreater(len(drifts), 0)
-        self.assertTrue(all(closed[0][0] <= t.minute < started[0][0] for t in drifts))
+        first = [t for t in drifts if t.minute < started[0][0]]
+        self.assertGreater(len(first), 0)
+        self.assertTrue(all(closed[0][0] <= t.minute for t in first))
+        # a drift after the new chapter opened belongs to a later closure's interlude
+        self.assertTrue(all(t.minute >= closed[-1][0] for t in drifts if t.minute >= started[0][0]))
 
         # Acceptance metric (F): installation mentions in AISI'S OWN dialogue context.
         # Turn by turn, the probe records her seat only (plan.preview) -- her partner's
@@ -167,14 +173,17 @@ class ClosureFlow(unittest.TestCase):
         done = [e for e in engine.bus.events if e.verb == "landmark_done"]
         closed = [e for e in engine.bus.events if e.verb == "chapter_closed" and e.actor == "aisi"]
         self.assertEqual(len(done), 1)
-        self.assertEqual(len(closed), 1)
+        # A wish grown after the interlude may open (and end) a later pursuit inside
+        # these 8 days; the landmark's own closure is the first one, and only one.
+        self.assertGreaterEqual(len(closed), 1)
         self.assertEqual(closed[0].minute, done[0].minute)
         self.assertEqual(aisi.chapter_history[0].trigger, "landmark")
         # the worry-resolution hook fired in the same tick and must NOT double-close
-        self.assertEqual(len(aisi.chapter_history), 1)
+        self.assertEqual(len([e for e in closed if e.minute == done[0].minute]), 1)
+        self.assertEqual([h.trigger for h in aisi.chapter_history].count("landmark"), 1)
         calls = [c for c in engine.decisions.router.usage.calls
                  if c.task_type == "chapter_closure" and c.agent_id == "aisi"]
-        self.assertEqual(len(calls), 1)                  # exactly one LLM call per closure
+        self.assertEqual(len(calls), len(aisi.chapter_history))   # exactly one LLM call per closure
         # (Xixi's "ask Aisi" pursuit may close in the same run via the secret_resolved
         # signal when he confides in her -- a separate closure with its own single call.)
         for a in world.agents.values():

@@ -98,8 +98,11 @@ class InPrompts(unittest.TestCase):
     def setUp(self):
         self.world, self.engine = make_world()
         self.xixi, self.aisi = self.world.agents["xixi"], self.world.agents["aisi"]
+        # twelve distinct things done (distinct topics: one slot per topic)
+        topics = ["kite", "garden", "radio", "bread", "poem", "bench", "lamp", "map", "song", "clock", "boat", "quilt"]
         for d in range(1, 13):
-            self.engine.record_fact(facts_mod.make("wish_completed", "xixi", f"completed a wish: \"thing {d}\"",
+            self.engine.record_fact(facts_mod.make("wish_completed", "xixi",
+                                                   f"completed a wish: \"thing {d} {topics[d - 1]}\"",
                                                    d * DAY_MIN, source=f"wish:{d}"))
         self.engine.record_fact(facts_mod.make("relationship", "xixi", texts.T("fact_became_friends", other="long"),
                                                2 * DAY_MIN, other="long", source="event:milestone:1"))
@@ -108,11 +111,25 @@ class InPrompts(unittest.TestCase):
         plain = facts_mod.for_prompt(self.world, "xixi")
         self.assertEqual(len(plain), pacing.FACTS_PROMPT_CAP)
         self.assertIn("thing 12", plain[-1])
-        self.assertFalse(any("{agent:long}" in x for x in plain))    # too old to make the cut...
+        self.assertTrue(any("{agent:long}" in x for x in plain))     # a bond's change outranks the everyday record
+        self.assertFalse(any("thing 1 kite" in x for x in plain))      # ...so the oldest everyday thing drops
         about = facts_mod.for_prompt(self.world, "xixi", about=("long",))
         self.assertEqual(len(about), pacing.FACTS_PROMPT_CAP)
-        self.assertTrue(any("{agent:long}" in x for x in about))     # ...unless it is about who I talk to
+        self.assertTrue(any("{agent:long}" in x for x in about))
         self.assertEqual(facts_mod.for_prompt(self.world, "aisi"), [])   # nobody else's record
+
+    def test_bond_changes_first_and_one_slot_per_topic(self):
+        for i, t in enumerate(["和希希一起看紅外線感測器", "把感測器的數據對完", "校正感測器參數"]):
+            self.engine.record_fact(facts_mod.make("wish_completed", "aisi", f"完成了心願「{t}」",
+                                                   (20 + i) * DAY_MIN, source=f"wish:s{i}"))
+        self.engine.record_fact(facts_mod.make("relationship", "aisi", texts.T("fact_became_friends", other="xixi"),
+                                               10 * DAY_MIN, other="xixi", source="event:milestone:9"))
+        self.engine.record_fact(facts_mod.make("relationship", "aisi", texts.T("fact_dating_b", other="xixi"),
+                                               22 * DAY_MIN, other="xixi", source="event:romance_dating:9"))
+        got = facts_mod.for_prompt(self.world, "aisi")
+        self.assertEqual(len(got), 2)                                   # one bond, one sensor topic
+        self.assertIn(texts.T("fact_dating_b", other="xixi"), got[0])  # the bond's latest shape, first
+        self.assertIn("校正感測器參數", got[1])                         # the sensor, once (its latest)
 
     def test_the_dialogue_prompt_carries_my_facts_and_not_theirs(self):
         self.xixi.state.location = self.aisi.state.location = "park"
